@@ -1419,6 +1419,14 @@ body{padding-bottom:env(safe-area-inset-bottom,0px)}
 .cons-fs-btn{background:#7c3aed}
 @media (max-width:520px){.cons-fs-sum{grid-template-columns:repeat(2,1fr)}}
 </style>
+<style id="v5319-mobile-fit">
+/* ===== v53.19.1 手机尺寸修复 ===== */
+/* 现象：53.19 手机上整页被放大、右侧内容被裁。根因：新增的错词巩固表 .cons-table 列内 nowrap，
+   最小内容宽约 690px；.left/.right 是 .container 的 grid 子项，默认 min-width:auto 会被表格撑到 726px，
+   手机布局视口随之从 393px 扩到 738px。修法：grid 子项允许收缩到 0，表格只在 .cons-table-wrap 内横向滚动。 */
+.container>.left,.container>.right{min-width:0}
+.cons-table-wrap{max-width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
+</style>
 </head>
 <body>
 <div class="header">
