@@ -15488,6 +15488,10 @@ async function diagConnection(){
   results.vocab_progress = await safeUpsert("vocab_progress", probe, "user_id,word");
   results.wrong_words   = await safeUpsert("wrong_words",   probeWrong, "user_id,word");
   results.study_sessions= await safeUpsert("study_sessions",probeSession,"user_id,date");
+  /* ★ v53.21：补测 vocab_daily_summary（当日总结表）—— 原连通测试只测 3 张表，这张表 RLS/主键有问题时测不出来 */
+  results.vocab_daily_summary = await safeUpsert("vocab_daily_summary",
+      { user_id:uid, day:today, device_id:"__diag__"+stamp, data:{quiz:0}, app:"diag" }, "user_id,day,device_id");
+  try{ await syncWithTimeout(g.supa.from("vocab_daily_summary").delete().eq("user_id",uid).eq("device_id","__diag__"+stamp), 8000); }catch(_de){}
 
   push("\n【写入结果（原始返回）】");
   Object.keys(results).forEach(function(tbl){
@@ -16027,7 +16031,10 @@ async function syncPush(manual){
       detectSessionMigrationNeed(sessErr);
     }
     /* ★ v53.11：当日总结上云（按 用户×日期×设备 分桶） */
-    try { await dsCloudPush(); } catch (dsErr) { console.error("daily summary 上传异常", dsErr); }
+    try {
+      var _dsr = await dsCloudPush();
+      if (_dsr && _dsr.ok === false) { errCount++; g._lastPushError = _dsr.error || "vocab_daily_summary 写入失败"; }
+    } catch (dsErr) { console.error("daily summary 上传异常", dsErr); }
 
     if(manual){
       if(errCount>0){
@@ -16289,6 +16296,9 @@ async function syncPull(manual){
         }catch(e){ console.warn("解析 mastered_words 失败",e); }
       }
     }
+    /* ★ v53.21：当日总结（听写答题/改对错词，按 用户×日期×设备 分桶）并入自动拉取，
+       不再只在打开「当日总结」面板那一刻拉一次 */
+    try { var _dsChanged = await dsCloudPull(); if (_dsChanged) merged = true; } catch (dsErr) { console.error("daily summary 拉取异常", dsErr); }
     if(merged){
       reconcileSession(); // 兜底：确保「本次」与「今日」锚定同一天，永不错乱
       // 版本对齐：本地版本号取「本地 / 云端」较大者，保证单调递增、永不回退
@@ -16892,6 +16902,18 @@ function dsMonday(d) {
   return x;
 }
 function dsDevice() {
+  /* ★ v53.21（v5321-ds-sync）：当日总结分桶改用「本机独立 ID」。
+     旧版直接取 g.deviceId，而首次安装会继承 EMBEDDED_SEED.deviceId（所有新装设备是同一个值），
+     两台设备会写同一行 (user_id,day,device_id) 互相覆盖，"取大"合并退化成取较大值而非相加。
+     现在每台设备首次使用时各自生成随机 ID 存 vocab_ds_dev；旧分桶原样保留，不删不并。 */
+  try {
+    var d = localStorage.getItem("vocab_ds_dev");
+    if (!d) {
+      d = "dev-" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+      localStorage.setItem("vocab_ds_dev", d);
+    }
+    return d;
+  } catch (e) {}
   try {
     if (window.g && g.deviceId) return String(g.deviceId);
     var v = localStorage.getItem("vocab_device");
@@ -16967,23 +16989,28 @@ function dsCloudRows() {
   return out;
 }
 async function dsCloudPush() {
+  /* ★ v53.21：上传失败不再只写控制台 —— 记入 window.__dsPushErr 并回传，供 syncPush 计入失败表、面板直接显示 */
   try {
-    if (!window.g || !g.supa || !g.supaUrl || !g.supaKey) return;
-    var rows = dsCloudRows(); if (!rows.length) return;
+    if (!window.g || !g.supa || !g.supaUrl || !g.supaKey) return { ok:true, skipped:true };
+    var rows = dsCloudRows(); if (!rows.length) return { ok:true, skipped:true };
     var r = await syncWithTimeout(
       g.supa.from('vocab_daily_summary').upsert(rows, { onConflict: 'user_id,day,device_id', ignoreDuplicates: false }), 15000);
-    if (r && r.error) console.error("daily_summary 上传错误", r.error);
-  } catch (e) {}
+    if (r && r.error) { console.error("daily_summary 上传错误", r.error); window.__dsPushErr = errSummary(r.error) || "vocab_daily_summary 写入失败"; return { ok:false, error:r.error }; }
+    window.__dsPushErr = "";
+    return { ok:true, count:rows.length };
+  } catch (e) { console.error("daily_summary 上传异常", e); window.__dsPushErr = errSummary(e) || "vocab_daily_summary 写入异常"; return { ok:false, error:e }; }
 }
 async function dsCloudPull() {
   try {
-    if (!window.g || !g.supa || !g.supaUrl || !g.supaKey) return;
-    var uid = getUserId(); if (!uid) return;
+    if (!window.g || !g.supa || !g.supaUrl || !g.supaKey) return false;
+    var uid = getUserId(); if (!uid) return false;
     var r = await syncWithTimeout(g.supa.from('vocab_daily_summary').select('*').eq('user_id', uid), 15000);
-    if (!r || !r.data) return;
+    if (!r || !r.data) { if (r && r.error) { console.error("daily_summary 拉取错误", r.error); window.__dsPullErr = errSummary(r.error) || "vocab_daily_summary 读取失败"; } return false; }
+    window.__dsPullErr = "";
     var o = dsToday(), changed = false;
     r.data.forEach(function (row) {
       if (!row || !row.day || !row.device_id) return;
+      if (String(row.device_id).indexOf("__diag__") === 0) return; /* 跳过连通测试探针行 */
       var dt = new Date(row.day + "T00:00:00");
       if (isNaN(dt.getTime())) return;
       if (dsYMD(dsMonday(dt)) !== o.weekStart) return;      // 只接收本周
@@ -17018,7 +17045,8 @@ async function dsCloudPull() {
       });
     });
     if (changed) dsSave(o);
-  } catch (e) {}
+    return changed;
+  } catch (e) { console.error("daily_summary 拉取异常", e); window.__dsPullErr = errSummary(e) || "vocab_daily_summary 读取异常"; return false; }
 }
 /** 清除：本机 + 云端一并清空 */
 async function dsWipe() {
@@ -17140,10 +17168,15 @@ function renderDailySum() {
   var host = document.getElementById("dailySumBody");
   if (!host) return;
   dsRender(host);
-  /* 打开时先拉云端合并再重绘，然后把本机数据推上去 */
+  /* 打开时先拉云端合并再重绘，然后把本机数据推上去；失败时把原因直接写在面板底部（v53.21） */
   try {
-    dsCloudPull().then(function () { dsRender(host); }).catch(function () {});
-    dsCloudPush();
+    dsCloudPull().then(function () {
+      dsRender(host);
+      if (window.__dsPullErr) { try { host.insertAdjacentHTML("beforeend", '<div style="margin-top:6px;font-size:11px;color:#dc2626">⚠️ 当日总结拉取失败：' + String(window.__dsPullErr).replace(/</g, "&lt;") + '</div>'); } catch (_e1) {} }
+    }).catch(function () {});
+    dsCloudPush().then(function (r) {
+      if (r && r.ok === false) { try { host.insertAdjacentHTML("beforeend", '<div style="margin-top:6px;font-size:11px;color:#dc2626">⚠️ 当日总结上传失败：' + String(window.__dsPushErr || "").replace(/</g, "&lt;") + '</div>'); } catch (_e2) {} }
+    }).catch(function () {});
   } catch (e) {}
 }
 
