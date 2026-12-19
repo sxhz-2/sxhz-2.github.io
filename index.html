@@ -68704,4 +68704,196 @@ bClose.onclick = function () { m.remove(); };
 })();
 
 </script>
+<script id="v5320-fab-drag">
+(function () {
+  "use strict";
+  /* ★ v53.20：悬浮按钮（📚 9册词表 #veFab / AI 助手 #aiFab）可拖动
+     背景：两枚悬浮按钮都是 position:fixed 且只有 onclick，没有任何拖动代码，
+           手指按住拖动时页面不响应，表现为"拖不动"。
+     做法：不改原有点击逻辑，只在外层加拖动手势：
+       · 位移超过 6px 才算拖动，松手写入 localStorage（键 wb_fab_pos_v2），位置夹在视口内（4px 边距）；
+       · 轻点不改走原有 onclick，只是增加了"自己触发一次 click + 吞掉浏览器补发的那一次"的兜底，
+         保证拖动过一次之后轻点依然能打开面板（WebView 在拖动后可能不再合成 click）；
+       · #veFab 被原应用重建时自动补挂并还原位置；横竖屏/窗口变化自动重新夹紧。 */
+  var KEY = "wb_fab_pos_v2";
+  var IDS = ["veFab", "aiFab"];
+  var MARGIN = 4;
+
+  function loadPos() {
+    try { var o = JSON.parse(localStorage.getItem(KEY) || "{}"); return (o && typeof o === "object") ? o : {}; }
+    catch (e) { return {}; }
+  }
+  function savePos(o) {
+    try { localStorage.setItem(KEY, JSON.stringify(o)); } catch (e) {}
+  }
+  function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+  function rectOf(el) { return el.getBoundingClientRect(); }
+  function place(el, l, t) {
+    el.style.left = l + "px";
+    el.style.top = t + "px";
+    el.style.right = "auto";
+    el.style.bottom = "auto";
+  }
+  function applyPos(el) {
+    var p = loadPos()[el.id];
+    if (!p || typeof p.l !== "number" || typeof p.t !== "number") return;
+    var r = rectOf(el);
+    var w = r.width || el.offsetWidth || 88, h = r.height || el.offsetHeight || 44;
+    place(el, clamp(p.l, MARGIN, Math.max(MARGIN, window.innerWidth - w - MARGIN)),
+              clamp(p.t, MARGIN, Math.max(MARGIN, window.innerHeight - h - MARGIN)));
+  }
+  function applyAll() {
+    for (var i = 0; i < IDS.length; i++) {
+      var el = document.getElementById(IDS[i]);
+      if (el && el.__wbDrag) applyPos(el);
+    }
+  }
+
+  function enhance(el) {
+    if (!el) return;
+    if (el.__wbDrag) { applyPos(el); return; }
+    el.__wbDrag = true;
+    el.style.touchAction = "none";
+    el.style.webkitUserSelect = "none";
+    el.style.userSelect = "none";
+    el.style.webkitTouchCallout = "none";
+    applyPos(el);
+
+    var st = null;
+
+    function pt(e) {
+      if (e.touches && e.touches.length) return e.touches[0];
+      if (e.changedTouches && e.changedTouches.length) return e.changedTouches[0];
+      return e;
+    }
+    function capture(e) {
+      try {
+        if (st && !st.cap && e.pointerId != null && el.setPointerCapture) {
+          el.setPointerCapture(e.pointerId);
+          st.cap = true;
+        }
+      } catch (_) {}
+    }
+    function down(e) {
+      if (st) return;
+      if (e.type === "mousedown" && e.button !== 0) return;
+      var p = pt(e);
+      if (!p || typeof p.clientX !== "number") return;
+      var r = rectOf(el);
+      el.__wbSuppress = 0;
+      if (el.__wbTapT) { clearTimeout(el.__wbTapT); el.__wbTapT = 0; }
+      el.__wbManual = 0;
+      st = { x: p.clientX, y: p.clientY, l: r.left, t: r.top, w: r.width, h: r.height, moved: false, pid: e.pointerId, cap: false };
+      // 只在鼠标时立即捕获；触摸靠隐式捕获，过早显式捕获会影响后续 click 合成
+      if (e.type === "pointerdown" && e.pointerType === "mouse") capture(e);
+    }
+    function move(e) {
+      if (!st) return;
+      if (st.pid != null && e.pointerId != null && e.pointerId !== st.pid) return;
+      var p = pt(e);
+      if (!p || typeof p.clientX !== "number") return;
+      var dx = p.clientX - st.x, dy = p.clientY - st.y;
+      if (!st.moved) {
+        if (Math.abs(dx) + Math.abs(dy) < 6) return;
+        st.moved = true;
+        el.classList.add("wb-dragging");
+        capture(e);
+      }
+      if (e.cancelable) e.preventDefault();
+      var l = clamp(st.l + dx, MARGIN, Math.max(MARGIN, window.innerWidth - st.w - MARGIN));
+      var t = clamp(st.t + dy, MARGIN, Math.max(MARGIN, window.innerHeight - st.h - MARGIN));
+      place(el, l, t);
+    }
+    function up(e) {
+      if (!st) return;
+      var moved = st.moved;
+      st = null;
+      el.classList.remove("wb-dragging");
+      if (moved) {
+        if (el.__wbTapT) { clearTimeout(el.__wbTapT); el.__wbTapT = 0; }
+        var r = rectOf(el);
+        var o = loadPos();
+        o[el.id] = { l: Math.round(r.left), t: Math.round(r.top) };
+        savePos(o);
+        el.__wbSuppress = Date.now();
+        setTimeout(function () { if (el.__wbSuppress) el.__wbSuppress = 0; }, 600);
+        return;
+      }
+      // 轻点：不自己做任何事，只挂一个 280ms 兜底定时器；
+      // 浏览器的真实 click 先到 → 清掉定时器，走原 onclick；
+      // 拖动过之后 WebView 不再补发 click → 定时器到点由脚本代点一次。
+      if (e && (e.type === "pointercancel" || e.type === "touchcancel")) return;
+      if (el.__wbTapT) clearTimeout(el.__wbTapT);
+      el.__wbTapT = setTimeout(function () {
+        el.__wbTapT = 0;
+        el.__wbManual = Date.now();
+        try { el.click(); } catch (_) {}
+      }, 280);
+    }
+
+    if (window.PointerEvent) {
+      el.addEventListener("pointerdown", down, true);
+      el.addEventListener("pointermove", move, true);
+      el.addEventListener("pointerup", up, true);
+      el.addEventListener("pointercancel", up, true);
+    } else {
+      el.addEventListener("touchstart", down, { capture: true, passive: true });
+      el.addEventListener("touchmove", move, { capture: true, passive: false });
+      el.addEventListener("touchend", up, true);
+      el.addEventListener("touchcancel", up, true);
+      el.addEventListener("mousedown", down, true);
+      document.addEventListener("mousemove", move, true);
+      document.addEventListener("mouseup", up, true);
+    }
+    el.addEventListener("click", function (e) {
+      var now = Date.now();
+      // 浏览器真实 click 到了：撤销轻点兜底，避免再代点一次
+      if (e.isTrusted && el.__wbTapT) { clearTimeout(el.__wbTapT); el.__wbTapT = 0; }
+      // 拖动松手后紧跟着的那次 click：吞掉，避免顺手打开面板
+      if (el.__wbSuppress && now - el.__wbSuppress < 600) {
+        el.__wbSuppress = 0;
+        e.stopImmediatePropagation();
+        e.preventDefault();
+      }
+    }, true);
+  }
+
+  // 兜底代点之后 450ms 内到达的真实 click（可能落在刚打开的遮罩上）：一律吞掉
+  document.addEventListener("click", function (e) {
+    if (!e.isTrusted) return;
+    for (var i = 0; i < IDS.length; i++) {
+      var el = document.getElementById(IDS[i]);
+      if (el && el.__wbManual && Date.now() - el.__wbManual < 450) {
+        el.__wbManual = 0;
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        return;
+      }
+    }
+  }, true);
+
+  function scan() {
+    for (var i = 0; i < IDS.length; i++) enhance(document.getElementById(IDS[i]));
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", scan);
+  else scan();
+  window.addEventListener("load", scan);
+  window.addEventListener("resize", function () { setTimeout(applyAll, 60); });
+  window.addEventListener("orientationchange", function () { setTimeout(applyAll, 260); });
+
+  // #veFab 由词表模块的 MutationObserver 在被清掉时重建，这里同样监听并补挂
+  try {
+    var mo = new MutationObserver(function () {
+      for (var i = 0; i < IDS.length; i++) {
+        var el = document.getElementById(IDS[i]);
+        if (el && !el.__wbDrag) enhance(el);
+      }
+    });
+    mo.observe(document.documentElement, { childList: true, subtree: true });
+  } catch (e) {}
+  // 兜底巡检（个别 WebView 对子树移除不回调）
+  setInterval(scan, 1200);
+})();
+</script>
 </html>
