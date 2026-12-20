@@ -5,6 +5,22 @@
 --------------------------------------------------------------------------------
   version : 2026-10-18 · v53.0（手机版面：照 v50.2.1 的「标签一行 + 全宽控件一行」原生排版重做，间距收紧；电脑大屏保持原样）
   --------------------------------------------------------------------------------
+【v53.22 改错统计口径修复】（基于 v53.21 增量修补，只动改错统计两处；听写/判题/发音/词库/同步不动）
+问题（截图实锤）：错词本全屏点 ✅ 改对 3 个词后，改错统计显示「错误 0 / 月错误量 0 / 今日改错 0」，
+      却同时显示「已改正 3 / 改正率 100%」，分册明细也是「错误 3 / 已改正 3」——同一张卡片自相矛盾。
+根因（两处）：
+1. 【手动 ✅ 不计入今日改错】错词本列表 / 全屏的 ✅ 按钮只写 fixed/fixedAt，没有走 markDone 的事件计数 →
+   「今日改错」计数器停在 0（当日总结的改对数也漏记）。
+   修复：首次置为已改正时同步 todayFixCount +1 并写当日总结（dsBump fix / dsBumpUnit fix），与答题改对同口径。
+2. 【全部改正当天「错误/月错误量」归 0】全部错词改完后 allFixedDate=今天；getFixSince("month")
+   把月窗口起点推进到「清零次日」（明天 0 点）→ 尚未到来，当月所有错词被排除在窗口外 → 错误=0、月错误量=0。
+   修复：仅当「清零次日」确实已过去（<= 当前时刻）才推进起点，否则仍用自然月起点。
+3. 【跳过答题漏计】跳过时只加 bucket.w，byUnit.w 被 else if(a) 跳过，normalizeBuckets 重算桶时又抹掉 →
+   今日总量/分册明细少计跳过，当日总结却计了。修复：跳过同样计入 byUnit.w。
+4. 【北京时间日期键】ymdOfTs / currentYM 在 UTC+8 设备上实际返回 UTC 日期/月份（0~8 点差一天）→ 统一用 bjYMD。
+修复后同一组数据显示：错误 3 / 已改正 3 / 未改正 0 / 今日改错 3 / 改正率 100% / 月错误量 3，
+分册明细与顶部逐项一致。
+  --------------------------------------------------------------------------------
 【v53.19 永久巩固账本 + 云端同步 + 全屏查看】（基于 v53.18 增量修改）
 用户要求：巩固账本独立为永久错词账本、只增不减；云端补 cons_cp/cons_cw/cons_ca 并用 ca 做 LWW；
 错词巩固页全部错词可全屏查看并统计错误遍数。
@@ -11968,9 +11984,9 @@ function enrichWrongBook(){
 // 当前月整数键：year*12 + month(0-based)，便于做月份差值「跨N月」
 function currentYM(){
   // 月份键：锁定北京时间（UTC+8），与 todayYMD / todayStr 同源
-  var d = new Date();
-  var bj = new Date(d.getTime()+d.getTimezoneOffset()*60000+8*3600000);
-  return bj.getUTCFullYear()*12 + bj.getUTCMonth();
+  /* ★ v53.22：同上，原式在 UTC+8 设备上得到 UTC 月份（每月 1 号 0~8 点算成上月）→ 直接用 bjYMD */
+  var _y = bjYMD(Date.now());
+  return Number(_y.slice(0,4))*12 + (Number(_y.slice(5,7))-1);
 }
 
 // 当月听写量 = 册总量 − 剩余新词 = 该册「去重已听写单词数」（heardSet.size）
@@ -13353,7 +13369,10 @@ function checkAnswer(ans, opts){
   if(_isTodayWrite){
     bucket.byUnit[uKey] = bucket.byUnit[uKey] || {c:0,w:0};
     if(isCorrect) bucket.byUnit[uKey].c++;
-    else if(a) bucket.byUnit[uKey].w++;
+    /* ★ v53.22：跳过（a 为空）也计入 byUnit.w —— 与上一行 bucket.w++ 及「跳过计入今日错误」口径一致。
+       原 else if(a) 让跳过只进 bucket.w，随后 normalizeBuckets 按 byUnit 重算桶时又被抹掉 →
+       「今日总量 / 分册明细」少计跳过，而当日总结却计了，两边对不上。 */
+    else bucket.byUnit[uKey].w++;
   }
   // 月听写量 / 剩余新词：单一口径 = 去重已听写单词数（heardSet.size），
   // 由 markDone/addWrong 自动计入；此处仅在「今日真实作答」前提下刷新派生缓存，绝不 +1 累加。
@@ -13751,6 +13770,21 @@ function updatePeriodFix(){
 
   // ★ v20.8（A方案·纯事件计数）：今日改错 = 今天真实改对事件数，锁"今日"
   rollTodayFixIfNeeded();
+  /* ★ v53.22：自愈 —— 旧版手动 ✅ 改对未计入计数器（或同步合并进来的今日已改正词），
+     按「真实 fixedAt 落在今天」的已改正词数补齐，只增不减；只认 fixedAt，不回落 updated，避免同步污染。 */
+  try{
+    var _hTd = todayStr(), _hN = 0;
+    Object.keys(g.wrongBook||{}).forEach(function(k){
+      var x = g.wrongBook[k];
+      if(!x || !x.fixed || isDiagnosticBook(x.book||"")) return;
+      var fa = Number(x.fixedAt)||0;
+      if(fa > 0 && bjYMD(fa) === _hTd) _hN++;
+    });
+    if(_hN > (g.todayFixDate === _hTd ? (g.todayFixCount||0) : 0)){
+      g.todayFixDate = _hTd; g.todayFixCount = _hN;
+      try{ localStorage.setItem("vocab_today_fix", JSON.stringify({d:_hTd, c:_hN})); }catch(e){}
+    }
+  }catch(e){}
   var todayFix = g.todayFixCount||0;
   // ★ v22：今日错误 = 今天答错+跳过事件数，锁"今日"
   rollTodayWrongIfNeeded();
@@ -13819,11 +13853,9 @@ function nowBeijing(){ return new Date(Date.now() + 8*3600000); }
 function ymdOfTs(ts){
   var n = Number(ts)||0;
   if(n <= 0) return "";
-  var d = new Date(n);
-  var bj = new Date(d.getTime()+d.getTimezoneOffset()*60000+8*3600000);
-  return bj.getUTCFullYear()+"-"+
-    String(bj.getUTCMonth()+1).padStart(2,"0")+"-"+
-    String(bj.getUTCDate()).padStart(2,"0");
+  /* ★ v53.22：原实现 ts + getTimezoneOffset() + 8h 在 UTC+8 设备上两次偏移互相抵消，
+     返回的其实是 UTC 日期（北京时间 0~8 点会差一天）。统一复用硬编码 +8 的 bjYMD。 */
+  return bjYMD(n);
 }
 // ★ v23（2026-09-01）：「首次出错时间」createdAt —— 错词本的时间基准字段。
 //   语义：一条错词第一次被记错的时刻，写入后永不再改（与 updated 相对：updated 会被 syncPull/导入 批量刷新）。
@@ -14063,7 +14095,10 @@ function getFixSince(mode){
   if(mode === "month" && g.allFixedDate){
     // 月：全部改正并清零过 → 起点推进到「清零次日」，旧错词掉出窗口（=跨月不清、继续累积）
     var dayAfter = Date.parse(g.allFixedDate+"T00:00:00+08:00") + 86400000;
-    if(dayAfter > natural) return dayAfter;
+    /* ★ v53.22：清零次日尚未到来（allFixedDate=今天）时，起点不得越过当前时刻。
+       原实现直接 return dayAfter（明天0点）→ 当月错词全部落在窗口之外，
+       「错误 / 月错误量」当场归 0（而分册明细仍按当日显示错词）。 */
+    if(dayAfter > natural && dayAfter <= Date.now()) return dayAfter;
   }
   return natural;                         // 日 / 周：始终纯自然起点
 }
@@ -14753,7 +14788,21 @@ function bindWrongItem(div, w){
     _wb.fixed = true;
     _wb.updated = Date.now();
     // ★ v20.6：用户主动点"确认改正" = 真实改正时刻，记入 fixedAt
-    if(!_wasFixed){ _wb.fixedAt = _wb.fixedAt || Date.now(); }
+    if(!_wasFixed){
+      _wb.fixedAt = _wb.fixedAt || Date.now();
+      /* ★ v53.22：手动「确认改正」同样是一次真实改对事件 —— 与 markDone / 错词听写作答同口径：
+         ① 今日改错计数器 +1（原版漏计 → 「已改正 N」却「今日改错 0」）；
+         ② 同步当日总结的改对计数（含按课本单元明细）。 */
+      rollTodayFixIfNeeded();
+      g.todayFixCount = (g.todayFixCount||0) + 1;
+      try{ if(window.dsBump) window.dsBump("fix"); }catch(e){}
+      try{
+        if(window.dsBumpUnit){
+          var _fu = (typeof resolveWordInfo === "function") ? (resolveWordInfo(w, _wb.book||g.book).unit || _wb.unit || "") : (_wb.unit||"");
+          window.dsBumpUnit("fix", 1, { book: _wb.book||g.book, unit: _fu });
+        }
+      }catch(e){}
+    }
     renderWrong(); renderStats(); saveState();
   };
   div.querySelector('[data-act=del]').onclick = function(){
