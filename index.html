@@ -5,6 +5,27 @@
 --------------------------------------------------------------------------------
   version : 2026-10-18 · v53.0（手机版面：照 v50.2.1 的「标签一行 + 全宽控件一行」原生排版重做，间距收紧；电脑大屏保持原样）
   --------------------------------------------------------------------------------
+【v53.23 学习统计 / 听写统计口径修复】（基于 v53.22 增量修补，只动统计入账口径；听写/判题/发音/词库/同步不动）
+问题（无头浏览器复现）：同一天做同样的题，三张卡片的「今天答了几题」互不相同 ——
+  · 学习统计·今日总量 / 听写统计：把「错词听写」「错词巩固」的作答也计进去；
+  · 当日总结·听写答题：计正常听写 + 错词巩固，漏掉错词听写（addWrong/markDone 才记）；
+  · 学习统计·本次正确/错误：跟着最后一次模式走（做完错词巩固后它记的是巩固题数，与今日总量不同源）。
+  · 改错统计·今日错误：连「错词巩固」答错也计入，而巩固按设计不污染改错统计（v53.14）。
+改法（统一口径 = 正常听写）：
+1. 【账本只记正常听写】g.stats 的 byUnit 账本只在「开始听写」模式写入；错词听写(fake) / 错词巩固(cons) 不再写入。
+   → 学习统计的今日总量/今日正确率/当月听写量/总听写量/总正确率，与听写统计的正确/错误/分册明细全部同源：
+     只统计「正常听写」的作答（答对 + 答错 + 跳过），复习次数不再把听写量与正确率灌水。
+2. 【学习统计·本次正确/错误】改用只属于正常听写会话的计数器 nsC/nsW（startQuiz 新开一组清零、跨日清零），
+   错词听写/巩固不再改写它；错词巩固的「本次巩固统计」照旧用会话计数 g.correct/g.wrong，互不干扰。
+3. 【学习统计·本组总数】没有进行中的正常听写队列时，显示「现在点开始听写实际会出几题」
+   （当前册/单元未掌握词数，按本次词量截断），不再直接显示 g.n 或册总量。
+4. 【当日总结】听写答题/答对/答错只记正常听写（错词巩固不再写 dsBump）；错词听写答对=一次真实改对事件，
+   补齐 dsBump("fix")，与「改错统计·今日改错」同口径。
+5. 【改错统计·今日错误】只记正常听写里的答错+跳过（与听写统计·错误恒等）；错词巩固答错不再计入。
+6. 【错词听写答错/跳过】改为真实记入错词本：错误遍数 +1、最近答错时间刷新、巩固进度归零，
+   继续留在未改正列表（原版什么都不改，错误遍数漏记）。
+7. 【历史数据】旧账本（≤v53.22）没有记录作答模式，历史累计值保持原值、不回溯拆分；从本版起新作答按上述口径入账。
+  --------------------------------------------------------------------------------
 【v53.22 改错统计口径修复】（基于 v53.21 增量修补，只动改错统计两处；听写/判题/发音/词库/同步不动）
 问题（截图实锤）：错词本全屏点 ✅ 改对 3 个词后，改错统计显示「错误 0 / 月错误量 0 / 今日改错 0」，
       却同时显示「已改正 3 / 改正率 100%」，分册明细也是「错误 3 / 已改正 3」——同一张卡片自相矛盾。
@@ -11724,7 +11745,7 @@ function reconcileSession(){
 
   if(g._sessionDate !== today){
     // —— 跨日：会话计数无条件归0，今日桶仅在"今日真实作答"前提下保留 ——
-    g.correct = 0; g.wrong = 0; g._sessionDate = today;
+    g.correct = 0; g.wrong = 0; g.nsC = 0; g.nsW = 0; g._sessionDate = today;
     try{ localStorage.removeItem('vocab_today_written'); }catch(e){} // ★批次A 跨日归0同步清标记
     if(!writtenToday && bucketHasContent){
       // 双锚点失配：今日桶有内容但今日未真实作答 → 残留脏数据，无条件删除
@@ -12277,6 +12298,9 @@ function init(){
     if(saved.stats) g.stats = saved.stats;
     if(typeof saved.correct==="number") g.correct = saved.correct;
     if(typeof saved.wrong==="number") g.wrong = saved.wrong;
+    /* ★ v53.23：恢复正常听写本次会话计数（旧存档无此字段 → 0；跨日由 reconcileSession 清零） */
+    if(typeof saved.nsC==="number") g.nsC = saved.nsC;
+    if(typeof saved.nsW==="number") g.nsW = saved.nsW;
     if(typeof saved._sessionUpdatedAt==="number") g._sessionUpdatedAt = saved._sessionUpdatedAt;
     // ★ v20.8：恢复今日改错计数器（独立 key，不参与云端合并，杜绝同步污染）。
     //   若存档的 todayFixDate ≠ 今日，说明已跨日 → 归0（自然日切分，次日0点语义）。
@@ -12846,6 +12870,7 @@ function buildQueue(){
   pool = pool.filter(function(w){ return !done.has(w.word); });
   if(g.n > 0 && pool.length > g.n) pool = pool.slice(0, g.n);
   g.remain = pool; g.idx = 0; g.correct = 0; g.wrong = 0;
+  g.nsC = 0; g.nsW = 0;   // ★ v53.23：正常听写本次会话计数清零（学习统计的本次正确/本次错误）
   g._sessionUpdatedAt = Date.now();
   g._sessionDate = todayStr(); // 新的一轮：会话锚点归到当天
 }
@@ -13157,6 +13182,9 @@ function checkAnswer(ans, opts){
     return;
   }
   g._answered = true; // 本题判定开始：锁住后续重复提交
+  /* ★ v53.23：本题是否「正常听写」（学新词）作答 —— 学习统计/听写统计/当日总结/今日错误 只认它。
+     错词听写（fake）与错词巩固（cons）是复习模式，各自独立统计，不灌入学习/听写账本。 */
+  var _isNormalQ = !cur.fake && !cur.cons;
   // ★ v25（P0-9）判定即静音：本题结果一出，朗读链必须立刻断流。
   //   原版判定后 g._qSeq 不变，本题朗读链（尤其第2遍英文 / 中文释义）会在
   //   反馈停留期内继续读，甚至经 nextQ 的 clearSpeech 仍残留一条「正在播」的
@@ -13265,8 +13293,13 @@ function checkAnswer(ans, opts){
     try{ document.getElementById("qInput").value = ""; }catch(e){} // ★ v26：跳过即清空输入，杜绝残留串题
     g.wrong++;
     if(cur.cons){ consMarkWrong(cur); } // ★ v53.17 巩固模式：跳过=本遍未通过，只记巩固错，不排回本遍队列（像听写一样每遍只考一次）
-    else if(!cur.fake) addWrong(cur.word, cur.book, cur.unit, cur.pos, cur.meaning, cur.phonetic, "");
-    rollTodayWrongIfNeeded(); g.todayWrongCount = (g.todayWrongCount||0) + 1; // ★ v22：跳过算错误，今日错误事件 +1
+    else if(cur.fake){
+      /* ★ v53.23：错词听写(fake)跳过 = 该错词再次答错 → 真实记入错词本（错误遍数 +1 / 最近答错刷新 / 巩固进度归零），
+         但不进学习账本、不写当日总结（silent）。 */
+      addWrong(cur.word, cur.book, cur.unit, cur.pos, cur.meaning, cur.phonetic, "", { silent: true });
+    }
+    else addWrong(cur.word, cur.book, cur.unit, cur.pos, cur.meaning, cur.phonetic, "");
+    if(_isNormalQ){ rollTodayWrongIfNeeded(); g.todayWrongCount = (g.todayWrongCount||0) + 1; } // ★ v53.23：今日错误 = 今日正常听写答错+跳过事件数（与听写统计·错误同源）
     heard = 1; // 跳过也计入月听写量（听一个计一个）
     // ★ 修复：原此处 `if(g._todayWritten === today) bucket.w++` 引用的是函数后方才声明的
     //   var today/bucket（变量提升后恒为 undefined），为永不生效的死代码。
@@ -13291,6 +13324,14 @@ function checkAnswer(ans, opts){
           _w.fixed = true; _w.updated = Date.now(); _w.fixedAt = _w.fixedAt || Date.now();
           rollTodayFixIfNeeded();
           g.todayFixCount = (g.todayFixCount||0) + 1;
+          /* ★ v53.23：错词听写答对 = 一次真实改对事件 → 与 markDone / 手动 ✅ 同口径写入当日总结「改对错词」 */
+          try{ if(window.dsBump) window.dsBump("fix"); }catch(e){}
+          try{
+            if(window.dsBumpUnit){
+              var _fu2 = (typeof resolveWordInfo === "function") ? (resolveWordInfo(cur.word, _w.book || cur.book || g.book).unit || _w.unit || "") : (_w.unit||"");
+              window.dsBumpUnit("fix", 1, { book: _w.book || cur.book || g.book, unit: _fu2 });
+            }
+          }catch(e){}
         }
       })();
     } else {
@@ -13302,11 +13343,15 @@ function checkAnswer(ans, opts){
     fb.innerHTML = '<span style="color:#ef4444;font-weight:bold">✗ 答错了</span>'+
       '<div style="margin-top:6px;font-size:15px">你的答案：'+hi+'</div>'+
       '<div style="margin-top:4px;font-size:15px;color:#10b981;font-weight:bold">正确答案：'+cur.word+'</div>'+
-      '<div style="font-size:12px;color:#64748b;margin-top:2px">'+(cur.cons ? '本遍未通过（已累计遍数不清零），下一遍再练' : '已收入错词本')+'</div>';
+      '<div style="font-size:12px;color:#64748b;margin-top:2px">'+(cur.cons ? '本遍未通过（已累计遍数不清零），下一遍再练' : (cur.fake ? '仍是错词：错误遍数 +1，继续留在错词本' : '已收入错词本'))+'</div>';
     g.wrong++;
     if(cur.cons){ consMarkWrong(cur); } // ★ v53.17 巩固模式：答错=本遍未通过，只记巩固错，不排回本遍队列（下一遍重新入队）
-    else if(!cur.fake) addWrong(cur.word, cur.book, cur.unit, cur.pos, cur.meaning, cur.phonetic, a);
-    rollTodayWrongIfNeeded(); g.todayWrongCount = (g.todayWrongCount||0) + 1; // ★ v22：答错算错误，今日错误事件 +1
+    else if(cur.fake){
+      /* ★ v53.23：错词听写(fake)答错 = 该错词再次答错 → 错误遍数 +1 / 最近答错刷新 / 巩固进度归零，留在错词本 */
+      addWrong(cur.word, cur.book, cur.unit, cur.pos, cur.meaning, cur.phonetic, a, { silent: true });
+    }
+    else addWrong(cur.word, cur.book, cur.unit, cur.pos, cur.meaning, cur.phonetic, a);
+    if(_isNormalQ){ rollTodayWrongIfNeeded(); g.todayWrongCount = (g.todayWrongCount||0) + 1; } // ★ v53.23：今日错误 = 今日正常听写答错+跳过事件数（与听写统计·错误同源）
     heard = 1;
     // ★ v2.9：答错提示音「你答错了」+ 朗读正确答案，并延后推进避免与下一题音频冲突
     // ★ v27：纠错强化播报 —— 提示音后按正常语速连续播报 3 遍「逐字母拼写 + 单词读音」，
@@ -13348,31 +13393,36 @@ function checkAnswer(ans, opts){
   }
   // 【死账原则】totalCorrect/totalWrong 不再靠 += 累加（会与账本 drift），
   // 统一由 recomputeTotals() 从 stats 桶实时算出。此处只往账本（bucket + byUnit）记账。
-  var today = todayStr();
-  g._sessionDate = today; // 锚点归到当天（reconcileSession 已在顶部处理跨日清零）
-  g._todayWritten = today; // 标记：今日确有真实作答（用于「未听写则今日各项归0」）
-  var bucket = getStatsBucket(today);
-  bucket._written = today; // ★批次A(P0-1) 今日桶自证标记（须在 bucket 定义后写入）
-  try{ localStorage.setItem('vocab_today_written', JSON.stringify({d:today, v:1})); }catch(e){} // ★独立key持久化
-  if(isCorrect) bucket.c++;
-  else bucket.w++; // 答错与跳过均计入今日 w（听一个计一个口径；修复原"跳过不计入"的死代码问题）
+  // ★ v53.23：学习/听写账本只记「正常听写」（学新词）的作答；错词听写(fake) 与 错词巩固(cons) 是复习模式，
+  //   不进本账本（各自有统计：改错统计 / 错词巩固卡片），避免复习次数把 今日总量/当月听写量/总听写量/总正确率 灌水。
   var curBook = cur.book || g.book;
   // 全部单元模式下统一归到 __all，便于与 statsKey(g.book, g.unit) 对齐；具体单元按单词原始 unit
   // ★ v53.15：一律按「单词自身单元」记账（原：选全部单元时统一记 __all → 分册明细出现
   //   「全部单元/未分单元」整块、单元明细缺失）。词条 unit 缺失才回退当前选择。
   var curUnit = (cur.unit != null && String(cur.unit).trim() !== "") ? String(cur.unit).trim() : (g.unit || "__all");
   var uKey = statsKey(curBook, curUnit);
-  // ★ 写入端守护：只有「今日真实作答」才写入今日桶，昨日错位/同步脏数据不得冒充今日
-  // （syncPull 还原同理，亦仅在 _todayWritten===today 时归入今日）
   var _tdayNow = todayStr();
-  var _isTodayWrite = (heard && g._todayWritten === _tdayNow);
-  if(_isTodayWrite){
-    bucket.byUnit[uKey] = bucket.byUnit[uKey] || {c:0,w:0};
-    if(isCorrect) bucket.byUnit[uKey].c++;
-    /* ★ v53.22：跳过（a 为空）也计入 byUnit.w —— 与上一行 bucket.w++ 及「跳过计入今日错误」口径一致。
-       原 else if(a) 让跳过只进 bucket.w，随后 normalizeBuckets 按 byUnit 重算桶时又被抹掉 →
-       「今日总量 / 分册明细」少计跳过，而当日总结却计了，两边对不上。 */
-    else bucket.byUnit[uKey].w++;
+  var _isTodayWrite = false;
+  g._sessionDate = _tdayNow; // 锚点归到当天（reconcileSession 已在顶部处理跨日清零）
+  if(_isNormalQ){
+    g._todayWritten = _tdayNow; // 标记：今日确有真实正常听写作答（用于「未听写则今日各项归0」）
+    /* ★ v53.23：学习统计的「本次正确/本次错误」= 只属于正常听写会话的计数器 nsC/nsW
+       （startQuiz 新开一组清零、跨日清零）；错词听写/巩固不再改写它。 */
+    if(isCorrect) g.nsC = (g.nsC||0) + 1; else g.nsW = (g.nsW||0) + 1;
+    var bucket = getStatsBucket(_tdayNow);
+    bucket._written = _tdayNow; // ★批次A(P0-1) 今日桶自证标记（须在 bucket 定义后写入）
+    try{ localStorage.setItem('vocab_today_written', JSON.stringify({d:_tdayNow, v:1})); }catch(e){} // ★独立key持久化
+    if(isCorrect) bucket.c++;
+    else bucket.w++; // 答错与跳过均计入今日 w（听一个计一个口径）
+    // ★ 写入端守护：只有「今日真实作答」才写入今日桶，昨日错位/同步脏数据不得冒充今日
+    // （syncPull 还原同理，亦仅在 _todayWritten===today 时归入今日）
+    _isTodayWrite = (heard && g._todayWritten === _tdayNow);
+    if(_isTodayWrite){
+      bucket.byUnit[uKey] = bucket.byUnit[uKey] || {c:0,w:0};
+      if(isCorrect) bucket.byUnit[uKey].c++;
+      /* ★ v53.22：跳过（a 为空）也计入 byUnit.w —— 与 bucket.w 及「跳过计入今日错误」口径一致。 */
+      else bucket.byUnit[uKey].w++;
+    }
   }
   // 月听写量 / 剩余新词：单一口径 = 去重已听写单词数（heardSet.size），
   // 由 markDone/addWrong 自动计入；此处仅在「今日真实作答」前提下刷新派生缓存，绝不 +1 累加。
@@ -13469,7 +13519,10 @@ function endQuiz(){
 }
 
 // ===== 错词管理 =====
-function addWrong(word,book,unit,pos,meaning,phonetic,userInput){
+function addWrong(word,book,unit,pos,meaning,phonetic,userInput,opts){
+  /* ★ v53.23：opts.silent = 错词听写(fake)里的「再次答错」—— 只更新错词本/永久账本，
+     不写当日总结（dsBump）也不进学习账本（由 checkAnswer 统一决定）。 */
+  var _silent = !!(opts && opts.silent);
   var now = Date.now();
   // 错词一律绑定【当前学习册】(g.book)，而非单词原始册：避免从"高考3500词/选必一"等册听写时
   // 把错词记到非当前册，导致错词本按册作用域过滤时丢失/跨册数据来源混合。
@@ -13517,15 +13570,17 @@ function addWrong(word,book,unit,pos,meaning,phonetic,userInput){
   // 始终更新 lastInput（即使是空字符串也记录为"跳过"）
   g.wrongBook[word].lastInput = (userInput||"");
   /* ★ v53.10 当日总结：答错（入错词本）+ 答题数 */
-  try { if (window.dsBump) { window.dsBump("quiz"); window.dsBump("wrong"); } } catch (e) {}
-  /* ★ v53.12 当日总结：按课本单元累加（答错） */
-  try {
-    if (window.dsBumpUnit) {
-      var _ru = (typeof resolveWordInfo === "function") ? (resolveWordInfo(word, bindBook).unit || unit || "") : (unit || "");
-      window.dsBumpUnit("quiz", 1, { book: bindBook, unit: _ru });
-      window.dsBumpUnit("wrong", 1, { book: bindBook, unit: _ru });
-    }
-  } catch (e) {}
+  if(!_silent){
+    try { if (window.dsBump) { window.dsBump("quiz"); window.dsBump("wrong"); } } catch (e) {}
+    /* ★ v53.12 当日总结：按课本单元累加（答错） */
+    try {
+      if (window.dsBumpUnit) {
+        var _ru = (typeof resolveWordInfo === "function") ? (resolveWordInfo(word, bindBook).unit || unit || "") : (unit || "");
+        window.dsBumpUnit("quiz", 1, { book: bindBook, unit: _ru });
+        window.dsBumpUnit("wrong", 1, { book: bindBook, unit: _ru });
+      }
+    } catch (e) {}
+  }
 }
 function markDone(word){
   /* ★ v53.12 当日总结：解析单词所属单元（用于按课本单元累加） */
@@ -13592,7 +13647,7 @@ function renderStats(){
   var elMH = document.getElementById("sMonthHeard");
   if(elMH){
     elMH.textContent = monthHeard;
-    try{ elMH.setAttribute("title", "本月（自然月，1号至今）全部册听写总量 = 正确 "+mhC+" + 错误 "+mhW+"（每次听写计 1）"); }catch(e){}
+    try{ elMH.setAttribute("title", "本月（自然月，1 号至今）「正常听写」作答数 = 答对 "+mhC+" + 答错/跳过 "+mhW+"（全部册；不含错词听写与错词巩固）"); }catch(e){}
   }
 
   // 遍数显示：第1遍/第2遍…（当前遍 = 已完成遍数 + 1）；从第1遍起即显示在「剩余新词」红字旁
@@ -13616,16 +13671,33 @@ function renderStats(){
   var masteredCount = getMasteredCount(g.book, g.unit);
   var heardCount = getHeardSet(g.book, g.unit).size;
 
-  // 本次正确/错误（本轮会话，次日0点清0，由 reconcileSession 保证）
-  document.getElementById("sCorrect").textContent = g.correct;
-  document.getElementById("sWrong").textContent = g.wrong;
+  // 本次正确/错误（本轮正常听写会话，次日0点清0，由 reconcileSession 保证）
+  /* ★ v53.23：改用只属于正常听写会话的 nsC/nsW —— 与今日总量同口径（只算正常听写），
+     错词听写/错词巩固不再改写这两个格子；错词巩固的本次统计在错词巩固卡片内。 */
+  document.getElementById("sCorrect").textContent = (g.nsC||0);
+  document.getElementById("sWrong").textContent = (g.nsW||0);
   // 本组总数 = 本次词量 = 当前队列长度；未开始时回退到 g.n
   // ★ v53.15：本组总数 = 正常听写当前队列长度（且队列须属于当前册/单元）；
   //   错词听写/错词巩固的队列（会动态追加，不是"本组"概念）与切换册后的过期队列一律回退「本次词量 g.n」
   var _gtFirst = (g.mode === "normal" && g.remain && g.remain.length) ? g.remain[0] : null;
-  var _gtMatch = _gtFirst && _gtFirst.book === g.book &&
+  var _gtMatch = _gtFirst && !_gtFirst.fake && !_gtFirst.cons && _gtFirst.book === g.book &&
     (g.unit === "__all" || String(_gtFirst.unit) === String(g.unit));
-  var groupTotal = _gtMatch ? g.remain.length : (g.n || cap);
+  var groupTotal;
+  if(_gtMatch){
+    groupTotal = g.remain.length;
+  } else {
+    /* ★ v53.23：没有进行中的正常听写队列时，「本组总数」= 现在点「开始听写」实际会出几题
+       （当前册/单元里还没掌握的词的个数，再按「本次词量」g.n 截断），不再直接显示 g.n 或册总量。 */
+    var _gjDone = getMasteredSet();
+    var _gjCnt = 0;
+    (VOCAB_DATA || []).forEach(function(w){
+      if(!w || w.book !== g.book) return;
+      if(g.unit !== "__all" && String(w.unit) !== String(g.unit)) return;
+      if(_gjDone.has(w.word)) return;
+      _gjCnt++;
+    });
+    groupTotal = (g.n > 0 && _gjCnt > g.n) ? g.n : _gjCnt;
+  }
   document.getElementById("sTotal").textContent = groupTotal;
 
   // 今日统计（今日总量 = 今日·全册之和，不分册；今日正确率同源，次日0点归0）
@@ -13653,14 +13725,14 @@ function renderStats(){
   var elTH = document.getElementById("sTotalHeard");
   if(elTH){
     elTH.textContent = totalHeard;
-    try{ elTH.setAttribute("title", "历史累计听写总量（全部册、全部时间）= 累计答对 "+(g.totalCorrect||0)+" + 累计答错 "+(g.totalWrong||0)); }catch(e){}
+    try{ elTH.setAttribute("title", "历史累计「正常听写」作答数（全部册、全部时间）= 累计答对 "+(g.totalCorrect||0)+" + 累计答错/跳过 "+(g.totalWrong||0)+"（不含错词听写与错词巩固）"); }catch(e){}
   }
   var elTRN = document.getElementById("totalRateNote");
   if(elTRN){
     elTRN.textContent = totalHeard
       ? ("总正确率 " + totalRate + "%（累计答对 " + (g.totalCorrect||0) + " / 共 " + totalHeard + " 次）")
       : "总正确率 0%";
-    try{ elTRN.setAttribute("title", "全册累计总正确率 = 累计答对 ÷ 累计作答（全部册、全部时间）"); }catch(e){}
+    try{ elTRN.setAttribute("title", "正常听写累计正确率 = 累计答对 ÷ 累计作答（全部册、全部时间；不含错词听写与错词巩固）"); }catch(e){}
   }
 
   updatePeriodStats(); updatePeriodFix();
@@ -13686,7 +13758,8 @@ function updatePeriodStats(){
   document.getElementById("pCorrectBar").style.width = tot?(c/tot*100)+"%":"0%";
   document.getElementById("pWrongBar").style.width = tot?(w/tot*100)+"%":"0%";
   // 更新标签提示当前范围（总量不分册，标注"全部册"）
-  document.getElementById("pCorrect").setAttribute("title", "全部册·"+ (mode==="day"?"当日":mode==="week"?"本周":"本月"));
+  document.getElementById("pCorrect").setAttribute("title", "正常听写答对次数 · 全部册·"+ (mode==="day"?"当日":mode==="week"?"本周":"本月") + "（不含错词听写与错词巩固）");
+  try{ document.getElementById("pWrong").setAttribute("title", "正常听写答错 + 跳过次数 · 全部册·"+ (mode==="day"?"当日":mode==="week"?"本周":"本月") + "（跳过也记入错词本；不含错词听写与错词巩固）"); }catch(e){}
 }
 // ★ v20 改错统计单一事实源（用户定稿口径，2026-08-29）：
 //   改错统计 = 顶部总量(全册所有错词·不分册) + 分册明细(按册拆分) 两层
@@ -13798,7 +13871,7 @@ function updatePeriodFix(){
   try{
     document.getElementById("pError").setAttribute("title", "当月错过的错词个数（同一个词错多次只计 1 个；已改正后仍计入当月错误）");
     document.getElementById("pMonthError").setAttribute("title", "当月错过的错词个数（与「错误」同口径，锁月不随标签变化）");
-    if(elPTW) elPTW.setAttribute("title", "今日答错 + 跳过的次数（每错一次计 1 次，次日0点归零）");
+    if(elPTW) elPTW.setAttribute("title", "今日正常听写里答错 + 跳过的次数（每错一次计 1 次，次日 0 点归零；与听写统计·日·错误同源）");
   }catch(e){}
   document.getElementById("pFixed").textContent = fx;               // 已改正 = 当日(周期)
   document.getElementById("pUnfix").textContent = unfix;            // 未改正 = 当日(周期)
@@ -14489,7 +14562,9 @@ function consMarkRight(cur){
   if(!v) return 0;
   v.cp = (v.cp||0) + 1;            // ★ v53.17：累计答对 +1（答错不清零，不要求连续）
   v.ca = Date.now();
-  try{ if(window.dsBump){ window.dsBump("quiz"); window.dsBump("right"); } }catch(e){}
+  /* ★ v53.23：错词巩固是独立复习体系（永久账本），不再写当日总结的听写答题/答对 ——
+     当日总结·听写答题 与 学习统计·今日总量 / 听写统计·日总计 统一只算正常听写。
+     巩固的答对/答错在「本次巩固统计」与永久账本 cp/cw 里照常统计。 */
   return v.cp;
 }
 function consMarkWrong(cur){
@@ -14499,7 +14574,7 @@ function consMarkWrong(cur){
     v.cw = (v.cw||0) + 1;          // ★ v53.17：只记巩固答错，已累计的答对遍数不清零；本遍不再重考，下一遍再入队
     v.ca = Date.now();
   }
-  try{ if(window.dsBump){ window.dsBump("quiz"); window.dsBump("wrong"); } }catch(e){}
+  /* ★ v53.23：同 consMarkRight —— 巩固答错不再写当日总结（也不计今日错误），保持复习体系独立 */
 }
 // ★ v53.18：同步「本次巩固统计」快照（本次已听=对+错、当前遍数、本遍已答/剩余、待巩固词数）
 function consSyncSess(){
@@ -16308,7 +16383,9 @@ async function syncPull(manual){
         // ★ v16：与 checkAnswer 统一 —— 仅「今日真实作答」才写入今日桶，
         //   避免云端覆盖绕过守护导致「本次>今日」倒挂（根因B）。
         var _todayNow = todayStr();
-        var _isTodayWrite = (g._todayWritten === _todayNow);
+        /* ★ v53.23：云端会话计数只在「正常听写」时并入学/听写账本 ——
+           错词听写/巩固的会话计数(g.correct/g.wrong)不属学习账本，并进来会重新把总量与正确率灌水。 */
+        var _isTodayWrite = (g._todayWritten === _todayNow) && (g.mode === "normal");
         if((_dc>0 || _dw>0) && _isTodayWrite){
           var _bb = getStatsBucket(_todayNow);
           var _uu = statsKey(g.book, g.unit);
@@ -17151,9 +17228,9 @@ function dsRender(host) {
   var _dw = new Date(k + "T00:00:00");
   var html = '<div style="font-size:13px;font-weight:700;color:#4338ca;margin-bottom:6px">📅 ' + (k === today ? "今日" : "回看 · " + wd0[_dw.getDay()]) + ' · ' + k + (devs.length > 1 ? '（' + devs.length + ' 台设备合计）' : '') +
     (k === today ? '' : ' <span onclick="dsSetViewDay(null)" style="color:#2563eb;cursor:pointer;font-weight:400;margin-left:8px">↩ 返回今天</span>') + '</div>';
-  html += row("听写答题", d.quiz + " 题");
+  html += row("听写答题（正常听写）", d.quiz + " 题");
   html += row("答对", d.right + " 题");
-  html += row("答错（入错词本）", d.wrong + " 题");
+  html += row("答错 / 跳过（入错词本）", d.wrong + " 题");
   html += row("正确率", (d.quiz ? rate + "%" : "—"));
   html += row("改对错词", d.fix + " 个");
   html += row("学习时长", d.minutes + " 分钟");
@@ -17600,6 +17677,8 @@ function saveState(){/* v21 (脏标记·P0-3) : 写前校验保留；调用即�
       allFixedDate: g.allFixedDate||"",
       todayFixDate: g.todayFixDate||"", todayFixCount: (g.todayFixCount||0),
       todayWrongDate: g.todayWrongDate||"", todayWrongCount: (g.todayWrongCount||0),
+      // ★ v53.23：正常听写本次会话计数（学习统计·本次正确/本次错误）
+      nsC: (g.nsC||0), nsW: (g.nsW||0),
       // 数据版本号与时间戳随状态一起持久化，导入时可据此判断是否回退
       dataVersion: g.dataVersion, updatedAt: g.updatedAt, deviceId: g.deviceId};
     /* ★ v53.13：配额自愈写入 —— 先按原样写；QuotaExceeded 时依次：
