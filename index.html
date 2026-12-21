@@ -5,6 +5,22 @@
 --------------------------------------------------------------------------------
   version : 2026-10-18 · v53.0（手机版面：照 v50.2.1 的「标签一行 + 全宽控件一行」原生排版重做，间距收紧；电脑大屏保持原样）
   --------------------------------------------------------------------------------
+【v53.25 GitHub 归档上传并发冲突修复（只动同步通道；统计/听写/判题/词库不动）】
+问题（用户截图）：上传报错 `GitHub 上传失败：data/vocab.json does not match 5615e0d0…`。
+根因（github.com/sxhz-2/vocab-archive 提交记录可验证）：
+  · GitHub Contents API 的 PUT 是「读 sha → 带 sha 写」两步，非原子；读与写之间若远端被另一次上传更新，
+    GitHub 以 409 拒绝并回该消息（防覆盖保护，不是数据损坏）。
+  · 22:20 之后连续 5 次提交业务数据零变化（只改 dataVersion/updatedAt）：saveState 开头无条件 _dirty=true
+    + 每 5 秒 setInterval(saveState) → dataVersion 空转 +1，每次上传都当作"有变化"，放大空转提交与撞车概率。
+  · push() 无并发锁：手动连点、自动归档与手动点击、页面 load/unload 触发可同时进入 push，同带旧 sha。
+改法：
+  1. GitHubProvider.push 加单飞锁 `_pushing`：同一时刻只允许一个上传流程，手动连点提示「正在上传中…」。
+  2. 上传前比对「业务指纹」（剔除 dataVersion / updatedAt / _sessionUpdatedAt / deviceId 后稳定序列化）：
+     远端与本地业务数据等价 → 跳过上传，显示「已同步（无变化）」，不再产生空转提交。
+  3. PUT 返回 409/422 且消息含「does not match」→ 重新 GET 最新 sha 与内容、按既有规则合并远端更新，
+     再重建快照重试（最多 3 轮，间隔 0.4s / 0.8s）；其余错误照旧上报。
+  4. saveState 的版本号改为「业务指纹变化才 +1」：指纹与上次保存一致时不再抬 dataVersion、不刷 updatedAt。
+  --------------------------------------------------------------------------------
 【v53.24 统计口径总校准：同源、分口径、不混用】（基于 v53.23 增量修补，只动统计；听写/判题/发音/词库/同步不动）
 一、数据同源：四张卡片都只从同一批事实派生 ——
    ① 听写作答事件 → 听写账本 g.stats（按次）；② 错词状态 → g.wrongBook / wrongEver（按词）；
@@ -16695,47 +16711,86 @@ var GitHubProvider = {
     return !!(g.ghRepo && g.ghRepo.indexOf("/") > 0 && g.ghToken && g.ghBranch && g.ghPath);
   },
   // 上传：先读远端版本做冲突检测（远端更新则先合并再推），永不覆盖丢数据
+  // ★ v53.25：① 单飞锁：同一时刻只允许一个上传流程（防连点/自动与手动并发）；
+  //   ② 业务内容与远端等价 → 跳过上传，杜绝只改版本号/时间戳的空转提交；
+  //   ③ 409/422「does not match」= 读 sha 到写之间远端被另一次上传更新 → 重读最新 sha、合并后重试（最多 3 轮）。
   push: async function (manual) {
     if (!this.isConfigured()) { if (manual) toast("请先在下方填写并「保存」GitHub 配置"); return; }
     // 「通过 Actions」模式：本机只触发 workflow（repository_dispatch），由服务端提交，杜绝 commit 风暴
     if ((g.archiveVia || "direct") === "actions") { return this.pushViaActions(manual); }
+    if (this._pushing) { if (manual) toast("正在上传中，请稍候…"); return; }
+    this._pushing = true;
     var rel = g.ghPath.replace(/^\//, "");
     var enc = encodeURIComponent(rel);
     var qs  = "?ref=" + encodeURIComponent(g.ghBranch);
     setGhStatus("上传中...", "syncing");
+    // 快照指纹：剔除版本号/时间戳等元字段后按稳定键序序列化，业务数据等价即视为「内容未变」
+    function _stable(v){
+      if (Array.isArray(v)) return "[" + v.map(_stable).join(",") + "]";
+      if (v && typeof v === "object") return "{" + Object.keys(v).sort().map(function(k){ return JSON.stringify(k) + ":" + _stable(v[k]); }).join(",") + "}";
+      return JSON.stringify(v === undefined ? null : v);
+    }
+    function _fpOf(o){
+      try {
+        var c = {};
+        for (var k in o) { if (k === "dataVersion" || k === "updatedAt" || k === "_sessionUpdatedAt" || k === "deviceId") continue; c[k] = o[k]; }
+        return _stable(c);
+      } catch (e) { return ""; }
+    }
     try {
-      var head = await ghApi("/repos/" + g.ghRepo + "/contents/" + enc + qs);
-      var remoteSha = (head.ok && head.data && head.data.sha) ? head.data.sha : null;
-      // 冲突检测：远端版本号较新 → 先以「文件导入(合并)」方式合入本地，再上传
-      if (remoteSha && head.data && head.data.content) {
-        try {
-          var remoteJson = JSON.parse(b64Decode(head.data.content));
-          var remoteVer  = parseInt(remoteJson.dataVersion) || 0;
-          if (remoteVer > (g.dataVersion || 0)) {
+      for (var attempt = 0; attempt < 3; attempt++) {
+        var head = await ghApi("/repos/" + g.ghRepo + "/contents/" + enc + qs);
+        var remoteSha = (head.ok && head.data && head.data.sha) ? head.data.sha : null;
+        var remoteJson = null;
+        if (remoteSha && head.data && head.data.content) {
+          try { remoteJson = JSON.parse(b64Decode(head.data.content)); } catch (me) { remoteJson = null; }
+        }
+        // 冲突检测：远端版本号较新 → 先以「文件导入(合并)」方式合入本地，再上传
+        // v53.25：409 重试轮（attempt>0）里远端内容若与本地业务指纹不同，无论版本号高低都先合并，
+        //        否则另一路在两次尝试之间写入的内容（版本号可能恰好相等）会被本次覆盖丢掉。
+        if (remoteJson) {
+          var remoteVer = parseInt(remoteJson.dataVersion) || 0;
+          var _needMerge = remoteVer > (g.dataVersion || 0);
+          if (!_needMerge && attempt > 0 && _fpOf(remoteJson) !== _fpOf(buildSyncSnapshot())) _needMerge = true;
+          if (_needMerge) {
             applySnapshotText(JSON.stringify(remoteJson), { source: "file" });
             if (manual) toast("检测到远端更新 v" + remoteVer + "，已先合并再上传");
           }
-        } catch (me) { /* 解析失败不阻断上传 */ }
-      }
-      var snap = buildSyncSnapshot();
-      var body = {
-        message: "chore(sync): 更新单词背诵数据 [自动同步]",
-        content: btoaUnicode(JSON.stringify(snap)),
-        branch: g.ghBranch
-      };
-      if (remoteSha) body.sha = remoteSha; // 已存在 → 更新（需 sha）；不存在 → 创建
-      var res = await ghApi("/repos/" + g.ghRepo + "/contents/" + enc, { method: "PUT", body: body });
-      if (res.ok) {
-        setGhStatus("已同步 " + new Date().toLocaleTimeString(), "ok");
-        if (manual) toast("GitHub 上传成功 ✅");
-      } else {
+        }
+        var snap = buildSyncSnapshot();
+        if (remoteJson && _fpOf(remoteJson) === _fpOf(snap)) {
+          setGhStatus("已同步（无变化）", "ok");
+          if (manual) toast("远端已是最新，无需上传");
+          return;
+        }
+        var body = {
+          message: "chore(sync): 更新单词背诵数据 [自动同步]",
+          content: btoaUnicode(JSON.stringify(snap)),
+          branch: g.ghBranch
+        };
+        if (remoteSha) body.sha = remoteSha; // 已存在 → 更新（需 sha）；不存在 → 创建
+        var res = await ghApi("/repos/" + g.ghRepo + "/contents/" + enc, { method: "PUT", body: body });
+        if (res.ok) {
+          setGhStatus("已同步 " + new Date().toLocaleTimeString(), "ok");
+          if (manual) toast("GitHub 上传成功 ✅");
+          return;
+        }
         var msg = (res.data && (res.data.message || res.data.documentation_url)) || ("HTTP " + res.status);
+        // 409/422「does not match」= 并发写入导致旧 sha 过期 → 重新读最新 sha、合并后重试
+        if ((res.status === 409 || res.status === 422) && /does not match/i.test(String(msg)) && attempt < 2) {
+          setGhStatus("远端刚被更新，正在重新合并…", "syncing");
+          await new Promise(function (r) { setTimeout(r, 400 + attempt * 400); });
+          continue;
+        }
         setGhStatus("上传失败：" + msg, "err");
         if (manual) toast("GitHub 上传失败：" + msg);
+        return;
       }
     } catch (e) {
       setGhStatus("上传异常", "err");
       if (manual) toast("GitHub 上传异常：" + (e && e.message || e));
+    } finally {
+      this._pushing = false;
     }
   },
   // 下载：把仓库内的完整快照以「文件导入(合并)」方式合入，幂等、不丢数据
@@ -17670,13 +17725,17 @@ function doMigrateLegacy(legacy){
 function saveState(){/* v21 (脏标记·P0-3) : 写前校验保留；调用即视为一次真实保存意图 → 版本前进。
    仅 syncPull/导入 这类"恢复外部状态"入口不打脏（它们用 applySnapshot 置 g._dirty=false）。 */(function(){  try{    var _c=0,_w=0;    Object.keys(g.stats||{}).forEach(function(k){      if(!isStatsDateKey(k)) return;      var st=g.stats[k]; if(!st||!st.byUnit) return;      Object.keys(st.byUnit).forEach(function(uk){        var bk=(uk.split("|")[0])||"";        if(isDiagnosticBook(bk)) return;        _c+=(st.byUnit[uk].c||0); _w+=(st.byUnit[uk].w||0);      });    });    if(g.totalCorrect!==_c || g.totalWrong!==_w){      console.warn("[v17 写前拦截] 累计漂移已自动修平: totalCorrect="+g.totalCorrect+"→"+_c+", totalWrong="+g.totalWrong+"→"+_w+"（存档缓存与账本(byUnit之和)不一致，以账本为准，不影响保存）");      g.totalCorrect=_c; g.totalWrong=_w;    }  }catch(e){}})();
   try{
-    g._dirty = true;   // ★ v21（D-4c）：主动 saveState = 业务变更意图 → 版本前进（导入/同步恢复用 applySnapshot 置 false）
     normalizeBuckets();        // 先修平历史漂移
     recomputeTotals();         // 再让 totalCorrect/totalWrong = 账本之和（死账）
-    // ★ v21（P0-3）：dataVersion 改为【脏标记】语义 —— 原版每5秒定时器盲 +1，
-    //   双方同节奏放大、版本号语义失真。现仅在真实业务变更后递增。
-    if(g._dirty){ g.dataVersion = (g.dataVersion||0) + 1; g._dirty = false; }
-    g.updatedAt = Date.now();
+    // ★ v53.25：版本号只在「业务内容真的变了」时前进。此前开头无条件 _dirty=true，
+    //   配合 setInterval(saveState, 5000) 变成每 5 秒盲 +1：dataVersion 空转增长、
+    //   每次上传都当作"有变化"，制造大量只改版本号/时间戳的冗余提交。
+    var _fp = "";
+    try {
+      _fp = JSON.stringify([g.book,g.unit,g.idx,g.correct,g.wrong,g._sessionUpdatedAt,g._sessionDate||todayStr(),g.totalCorrect,g.totalWrong,g.wrongBook,ensureWrongEver(),g.stats,g.masteredWords,g.monthlyTotals||{},g.mode,g.consN||3,g.consSess||null,ensureConsBook(),g.allFixedDate||"",g.todayFixDate||"",g.todayFixCount||0,g.todayWrongDate||"",g.todayWrongCount||0,g.nsC||0,g.nsW||0]);
+    } catch(e){ _fp = ""; }
+    if (!_fp || g._saveFp !== _fp) { g._saveFp = _fp; g._dirty = true; } // 业务内容有变才打脏
+    if(g._dirty){ g.dataVersion = (g.dataVersion||0) + 1; g._dirty = false; g.updatedAt = Date.now(); }
     /* ★ v53.13：今日计数器【先】单独落盘（小键）。原顺序在 vocab_state 之后，
        一旦 vocab_state 因配额写失败抛异常，今日错误/改错计数就丢在内存里 → 重开归 0。 */
     try{ localStorage.setItem("vocab_today_fix", JSON.stringify({d:g.todayFixDate, c:(g.todayFixCount||0)})); }catch(e){}
