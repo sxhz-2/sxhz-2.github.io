@@ -5,6 +5,24 @@
 --------------------------------------------------------------------------------
   version : 2026-10-18 · v53.0（手机版面：照 v50.2.1 的「标签一行 + 全宽控件一行」原生排版重做，间距收紧；电脑大屏保持原样）
   --------------------------------------------------------------------------------
+【v53.27 多设备统计分账（CRDT）+ 归档同步提速】（用户反馈：学习/改错统计不准、多设备同步有延迟）
+1. 【根因A·统计】mergeStats 旧版按「日桶 × 单元取大」合并：两台设备同一天各自答题时只保留较大一方，
+   合计必然小于真实作答次数（例：设备A答20题、设备B答10题，合并后只显示20，真实是30）。
+   修复：日桶增加 dev = {设备ID: {c,w,byUnit}} 设备分账档 —— 同设备取大（幂等），聚合值 = Σ各设备档；
+   本地作答(checkAnswer)、会话增量(syncPull)、快照合并(mergeStats)、恢复(applySnapshotText)、
+   归一化(normalizeBuckets) 全链路同步维护；无 dev 的历史桶自动划入 _legacy 档，历史数据不丢。
+   · Supabase vocab_progress 逐词合并本身就是全设备真相，合并后 statResetLegacy 重置分账档，
+     避免设备档与云真相重复相加（dual 模式双通道并存也自洽）。
+2. 【根因B·延迟】GitHub 归档上传节流 5 分钟 → 1 分钟（多设备同步延迟的主因就是这 5 分钟排队）；
+   配合本地指纹缓存：内容与上次上传一致时连 GET 都不发、零空提交；pagehide/退出时强制推一次
+   （指纹未变自动跳过），App 一关，另一台设备 ≤1 分钟即可拉到最新。
+3. 【根因C·收录丢失】buildSyncSnapshot 上传快照漏传 consBook（错词巩固永久账本）与 wrongEver
+   （历史错词集）两个字段 —— 实测云端归档里这两项为空：换设备/重装/恢复归档后，错词巩固的
+   全部收录与巩固进度丢失，只剩从错词本重建的部分。已补传；本地恢复/合并路径本就支持这两字段。
+   实测云端数据：wrongBook 536 词（未改正 2），consBook/wrongEver 均为空 → 修复后首次上传即带全量账本。
+4. 改错统计跨设备本身走错词本 LWW（fixedAt/lastWrongAt 时间戳合并）+ 当日自愈，通道提速后跟着收敛。
+5. 界面顺序调整：错词本卡片移到错词巩固卡片之前（错词本在前、错词巩固在后）。
+  --------------------------------------------------------------------------------
 【v53.26 错词巩固打印清单 + 版本标识】（只加功能；统计/听写/判题/同步算法不动）
 1. 错词巩固卡新增「🖨 打印清单」按钮：把永久错词账本全部错词按 册 → 单元 → 错误遍数 分组，
    排成 A4 打印页（单词/词性/音标/词义/错误遍数/巩固进度/达标状态，组头带词数，头部带汇总）。
@@ -1659,6 +1677,17 @@ body{padding-bottom:env(safe-area-inset-bottom,0px)}
       </div>
       <div id="fixBreakdown" style="margin-top:8px"></div>
     </div>
+    <div class="card wrong-box" id="wrongBox" style="margin-top:14px">
+      <div class="wb-head" id="wrongHead">
+        <h3>错词本（<span id="wrongCnt">0</span>）</h3>
+        <div class="wb-actions">
+          <span class="wb-count" id="wrongFsCount"></span>
+          <button class="wb-fs-btn" id="wrongFsBtn" title="全屏查看未改正错词" type="button">⛶ 全屏</button>
+          <span class="wb-toggle">▾</span>
+        </div>
+      </div>
+      <div class="wrong-list" id="wrongList"></div>
+    </div>
     <!-- ★ v53.14 错词巩固：独立卡片（独立遍数设置 + 独立入口 + 独立统计表），包含全部错词 -->
     <div class="card cons-box" id="consBox" style="margin-top:14px">
       <div class="cons-head">
@@ -1697,17 +1726,6 @@ body{padding-bottom:env(safe-area-inset-bottom,0px)}
         </table>
       </div>
       <div class="cons-foot" id="consFoot"></div>
-    </div>
-    <div class="card wrong-box" id="wrongBox" style="margin-top:14px">
-      <div class="wb-head" id="wrongHead">
-        <h3>错词本（<span id="wrongCnt">0</span>）</h3>
-        <div class="wb-actions">
-          <span class="wb-count" id="wrongFsCount"></span>
-          <button class="wb-fs-btn" id="wrongFsBtn" title="全屏查看未改正错词" type="button">⛶ 全屏</button>
-          <span class="wb-toggle">▾</span>
-        </div>
-      </div>
-      <div class="wrong-list" id="wrongList"></div>
     </div>
   </div>
 </div>
@@ -2000,10 +2018,10 @@ body{padding-bottom:env(safe-area-inset-bottom,0px)}
     <!-- GitHub 一键同步（提交数据 → 触发 Actions 自动构建部署） -->
     <div class="gh-card">
       <h3>☁️ GitHub 同步 · 免费归档后端</h3>
-      <div style="font-size:11px;color:#64748b;margin:-4px 0 8px;">当前版本 <b>v53.26</b> · 统计口径 v53.24 定稿 · 如果统计数字仍与预期不符，请先确认手机已安装本版本（旧版本 v53.21 及更早的统计口径是错的）</div>
+      <div style="font-size:11px;color:#64748b;margin:-4px 0 8px;">当前版本 <b>v53.27</b> · 统计口径 v53.24 定稿 + v53.27 多设备分账 · 如果统计数字仍与预期不符，请先确认手机已安装本版本（旧版本统计合并口径有缺陷）</div>
       <div class="gh-desc">
         数据以单文件 <code>data/vocab.json</code> 存到你的仓库，<b>零成本、无需额外服务</b>，可与 Supabase 并存。<br>
-        <b>模式说明：</b>选「GitHub」= 纯归档（每 5 分钟自动上传）；选「双写并存」= Supabase 实时双向 + GitHub 归档备份。<br>
+        <b>模式说明：</b>选「GitHub」= 纯归档（每 1 分钟自动上传）；选「双写并存」= Supabase 实时双向 + GitHub 归档备份。<br>
         <b>归档方式：</b>「直接推送」= 本机 PAT 直连 GitHub；「<b>通过 Actions</b>」= 由 GitHub Actions 服务端定时提交（推荐，省 PAT 配额、防 commit 风暴，需先在仓库开启 <code>.github/workflows/archive.yml</code>）。<br>
         Token 使用 GitHub <b>Fine-grained PAT</b>（仅勾选本仓库 · Contents 读写权限；选「通过 Actions」时需额外勾选 <b>Repository events（write)</b> 用于触发 workflow），仅存于本机 localStorage，不会被上传。
       </div>
@@ -2147,7 +2165,65 @@ function mergeWrongBook(base, inc, acc){
   });
   return out;
 }
-// 合并 stats：按日期桶 × byUnit 逐项取大（累计值，取大即安全保留）
+// ---------- v53.27 统计设备分账（CRDT）----------
+// 问题：mergeStats 旧版按「日桶 × 单元取大」合并——两台设备同一天各自答题时只保留较大一方，
+//       合计必然小于真实作答次数（多设备下「学习统计/听写统计不准」的直接根因）。
+// 方案：日桶内增加 dev = { 设备ID: {c,w,byUnit} }，每台设备维护自己的绝对累计值；
+//       合并对「同一设备」取大（幂等，重复合并不叠加），聚合值 c/w/byUnit = Σ 各设备档 → 并发增量不丢。
+// 兼容：没有 dev 的历史桶首次触碰时，整体划入 _legacy 档（语义与旧版一致，历史数据不丢）。
+function statEnsureDev(bkt){
+  if(!bkt || typeof bkt !== "object") return {};
+  if(bkt.dev && typeof bkt.dev === "object" && Object.keys(bkt.dev).length) return bkt.dev;
+  var leg = {c: 0, w: 0, byUnit: {}};
+  Object.keys(bkt.byUnit || {}).forEach(function(uk){
+    var t = bkt.byUnit[uk] || {};
+    leg.byUnit[uk] = {c: t.c || 0, w: t.w || 0};
+    leg.c += t.c || 0; leg.w += t.w || 0;
+  });
+  bkt.dev = { _legacy: leg };
+  return bkt.dev;
+}
+// 以 dev 为唯一真值重算聚合：c/w/byUnit = Σ 各设备档
+function statSumDev(bkt){
+  if(!bkt || typeof bkt !== "object") return;
+  var byUnit = {}, sc = 0, sw = 0;
+  var dev = bkt.dev || {};
+  Object.keys(dev).forEach(function(id){
+    var e = dev[id] || {};
+    sc += e.c || 0; sw += e.w || 0;
+    Object.keys(e.byUnit || {}).forEach(function(uk){
+      var t = e.byUnit[uk] || {};
+      var o = byUnit[uk] = byUnit[uk] || {c: 0, w: 0};
+      o.c += t.c || 0; o.w += t.w || 0;
+    });
+  });
+  bkt.byUnit = byUnit; bkt.c = sc; bkt.w = sw;
+}
+// 本地作答记账：聚合值与本设备 dev 档同步累加（dc/dw 为增量）
+function statBumpDev(bkt, uKey, dc, dw){
+  try{
+    if(!bkt || typeof bkt !== "object" || (!dc && !dw)) return;
+    statEnsureDev(bkt);
+    var id = (g && g.deviceId) || "_dev";
+    var e = bkt.dev[id] = bkt.dev[id] || {c: 0, w: 0, byUnit: {}};
+    e.c += dc || 0; e.w += dw || 0;
+    e.byUnit[uKey] = e.byUnit[uKey] || {c: 0, w: 0};
+    e.byUnit[uKey].c += dc || 0; e.byUnit[uKey].w += dw || 0;
+    statSumDev(bkt);
+  }catch(err){}
+}
+// 云端权威重置（Supabase vocab_progress 逐词合并后调用）：云端行本身已是
+// 「全部设备的逐词累计」，聚合值即真相 → dev 整体重置为 _legacy 一档，避免设备档与云真相重复相加。
+function statResetLegacy(bkt){
+  try{
+    if(!bkt || typeof bkt !== "object") return;
+    delete bkt.dev;
+    statEnsureDev(bkt);
+    statSumDev(bkt);
+  }catch(err){}
+}
+// 合并 stats（v53.27 设备分账）：同一设备档取大（幂等），聚合值 = Σ 设备档 → 多设备增量不丢；
+// 无 dev 的历史桶先划入 _legacy 档再合并（与旧版取大语义一致）。
 function mergeStats(base, inc){
   base = base||{}; inc = inc||{};
   var out = {};
@@ -2155,16 +2231,27 @@ function mergeStats(base, inc){
   Object.keys(inc||{}).forEach(function(k){
     if(k==='_last_sync'){ out._last_sync = inc._last_sync; return; }
     if(!isStatsDateKey(k)){ out[k]=inc[k]; return; }
-    var bv = (base||{})[k]||{c:0,w:0,byUnit:{}};
-    var iv = (inc||{})[k]||{c:0,w:0,byUnit:{}};
-    var byUnit = Object.assign({}, bv.byUnit||{});
-    Object.keys(iv.byUnit||{}).forEach(function(uk){
-      var bc=(bv.byUnit||{})[uk]?bv.byUnit[uk].c:0, wc=(bv.byUnit||{})[uk]?bv.byUnit[uk].w:0;
-      var ic=(iv.byUnit||{})[uk]?iv.byUnit[uk].c:0, wc2=(iv.byUnit||{})[uk]?iv.byUnit[uk].w:0;
-      byUnit[uk]={c:Math.max(bc,ic), w:Math.max(wc,wc2)};
+    var bv = (base||{})[k] || {};
+    var iv = (inc||{})[k] || {};
+    var bd = statEnsureDev(bv), idm = statEnsureDev(iv);
+    var dev = {}, ids = {};
+    Object.keys(bd).forEach(function(x){ ids[x]=1; });
+    Object.keys(idm).forEach(function(x){ ids[x]=1; });
+    Object.keys(ids).forEach(function(id){
+      var e1 = bd[id] || {}, e2 = idm[id] || {};
+      var byUnit = {}, c = 0, w = 0, uks = {};
+      Object.keys(e1.byUnit||{}).forEach(function(u){ uks[u]=1; });
+      Object.keys(e2.byUnit||{}).forEach(function(u){ uks[u]=1; });
+      Object.keys(uks).forEach(function(u){
+        var a = (e1.byUnit || {})[u] || {}, b = (e2.byUnit || {})[u] || {};
+        var uc = Math.max(a.c||0, b.c||0), uw = Math.max(a.w||0, b.w||0);
+        byUnit[u] = {c: uc, w: uw}; c += uc; w += uw;
+      });
+      dev[id] = { c: Math.max(c, e1.c||0, e2.c||0), w: Math.max(w, e1.w||0, e2.w||0), byUnit: byUnit };
     });
-    var sc=0,sw=0; Object.keys(byUnit).forEach(function(uk){sc+=byUnit[uk].c;sw+=byUnit[uk].w;});
-    out[k]={c:sc, w:sw, byUnit:byUnit, _book:(iv._book||bv._book||"")};
+    var nb = { dev: dev, _book: (iv._book || bv._book || ""), _written: (iv._written || bv._written) };
+    statSumDev(nb);
+    out[k] = nb;
   });
   return out;
 }
@@ -2239,7 +2326,9 @@ function applySnapshotText(text, opts){
           var k=p[0], v=p[1];
           if(k==='_last_sync'){ g.stats._last_sync=v; return; }
           if(!isStatsDateKey(k)) return;
-          g.stats[k] = {c:(v.c||0), w:(v.w||0), byUnit:(v.byUnit||{})};
+          var _nb = {c:(v.c||0), w:(v.w||0), byUnit:(v.byUnit||{})};
+          if(v.dev && typeof v.dev==="object") _nb.dev = v.dev; // ★ v53.27：设备分账档随快照恢复
+          g.stats[k] = _nb;
         });
       }
     }
@@ -11661,6 +11750,8 @@ function normalizeBuckets(){
   Object.keys(g.stats||{}).forEach(function(k){
     if(!isStatsDateKey(k)) return;
     var st = g.stats[k]; if(!st) return;
+    // ★ v53.27：先把无 dev 档的历史桶划入 _legacy（一次性迁移），再以 dev 为真值重算聚合与 byUnit
+    try{ statEnsureDev(st); statSumDev(st); }catch(e){}
     st.byUnit = st.byUnit || {};
     var sc=0, sw=0;
     Object.keys(st.byUnit).forEach(function(uk){
@@ -12919,7 +13010,7 @@ function init(){
     if(pullMs > pushMs) pullMs = pushMs;
     g._autoSyncTimer = setInterval(function(){
       // 多后端调度：按 g.syncBackend 决定走 Supabase / GitHub / 双写
-      // （GitHub 归档在 dispatcher 内部节流为每 5 分钟一次，避免 commit 风暴）
+      // （GitHub 归档在 dispatcher 内部节流为每 1 分钟一次（v53.27 由 5 分钟缩短），避免 commit 风暴）
       var now = Date.now();
       if(now - _lastAutoPull > pullMs){ _lastAutoPull = now; dispatchPull(false); }
       dispatchPush(false);
@@ -12928,9 +13019,9 @@ function init(){
   startAutoSyncTimer();
   // 暴露给全局（saveIntervalConfig 需动态重启定时器）
   window.startAutoSyncTimer = startAutoSyncTimer;
-  window.addEventListener("beforeunload", function(){ saveState(); dispatchPush(false); });
+  window.addEventListener("beforeunload", function(){ saveState(); dispatchPush(false, {forceGh:true}); });
   // pagehide 在移动端/SPA 切换时比 beforeunload 更可靠，尽力把最新数据上传
-  window.addEventListener("pagehide", function(){ saveState(); dispatchPush(false); });
+  window.addEventListener("pagehide", function(){ saveState(); dispatchPush(false, {forceGh:true}); });
 }
 
 // ===== 课本变化 =====
@@ -13533,6 +13624,7 @@ function checkAnswer(ans, opts){
       if(isCorrect) bucket.byUnit[uKey].c++;
       /* ★ v53.22：跳过（a 为空）也计入 byUnit.w —— 与 bucket.w 及「跳过计入今日错误」口径一致。 */
       else bucket.byUnit[uKey].w++;
+      statBumpDev(bucket, uKey, isCorrect?1:0, isCorrect?0:1); // ★ v53.27：本设备分账档同步 +1
     }
   }
   // 月听写量 / 剩余新词：单一口径 = 去重已听写单词数（heardSet.size），
@@ -16447,6 +16539,7 @@ async function syncPull(manual){
         var sc=0, sw=0, has=false;
         Object.keys(st.byUnit||{}).forEach(function(uk){ has=true; sc += (st.byUnit[uk].c||0); sw += (st.byUnit[uk].w||0); });
         if(has){ st.c = sc; st.w = sw; }
+        try{ statResetLegacy(st); }catch(e){} // ★ v53.27：云端逐词真相重置设备分账（防设备档与云真相重复相加）
       });
       merged = true;
     }
@@ -16603,6 +16696,7 @@ async function syncPull(manual){
           _bb.byUnit[_uu] = _bb.byUnit[_uu] || {c:0,w:0};
           if(_dc>0){ _bb.c += _dc; _bb.byUnit[_uu].c += _dc; }
           if(_dw>0){ _bb.w += _dw; _bb.byUnit[_uu].w += _dw; }
+          try{ statBumpDev(_bb, _uu, _dc>0?_dc:0, _dw>0?_dw:0); }catch(e){} // ★ v53.27：会话增量同步进分账档
         } else if(_dc>0 || _dw>0){
           console.info("[syncPull] 云端会话计数未归入今日桶（非今日作答，已丢弃以避免倒挂）");
         }
@@ -16827,6 +16921,8 @@ function buildSyncSnapshot(){
     _sessionUpdatedAt: (g._sessionUpdatedAt || Date.now()),
     totalCorrect: g.totalCorrect, totalWrong: g.totalWrong,
     wrongBook: g.wrongBook,
+    wrongEver: (g.wrongEver || {}),      // ★ v53.27：历史错词集随快照上云（此前漏传 → 恢复后永久账本缺历史词）
+    consBook: (g.consBook || {}),        // ★ v53.27：错词巩固永久账本（含巩固进度 cp/cw）随快照上云（此前漏传 → 换设备/恢复后收录全丢）
     stats: g.stats,
     masteredWords: g.masteredWords,
     monthlyTotals: (g.monthlyTotals || {}),
@@ -16917,6 +17013,13 @@ var GitHubProvider = {
       } catch (e) { return ""; }
     }
     try {
+      // ★ v53.27：本地指纹缓存——与上次成功上传内容一致时直接跳过（连 GET 都不发），
+      //   让 1 分钟节流下的自动归档「零开销」，也不会产生任何空提交。
+      var _fpPrev = _fpOf(buildSyncSnapshot());
+      if (!manual && this._lastGhFp && _fpPrev === this._lastGhFp) {
+        setGhStatus("已同步（无变化）", "ok");
+        return;
+      }
       for (var attempt = 0; attempt < 3; attempt++) {
         var head = await ghApi("/repos/" + g.ghRepo + "/contents/" + enc + qs);
         var remoteSha = (head.ok && head.data && head.data.sha) ? head.data.sha : null;
@@ -16937,7 +17040,9 @@ var GitHubProvider = {
           }
         }
         var snap = buildSyncSnapshot();
-        if (remoteJson && _fpOf(remoteJson) === _fpOf(snap)) {
+        var _fpSnap = _fpOf(snap);
+        if (remoteJson && _fpOf(remoteJson) === _fpSnap) {
+          this._lastGhFp = _fpSnap;
           setGhStatus("已同步（无变化）", "ok");
           if (manual) toast("远端已是最新，无需上传");
           return;
@@ -16950,6 +17055,7 @@ var GitHubProvider = {
         if (remoteSha) body.sha = remoteSha; // 已存在 → 更新（需 sha）；不存在 → 创建
         var res = await ghApi("/repos/" + g.ghRepo + "/contents/" + enc, { method: "PUT", body: body });
         if (res.ok) {
+          this._lastGhFp = _fpSnap;
           setGhStatus("已同步 " + new Date().toLocaleTimeString(), "ok");
           if (manual) toast("GitHub 上传成功 ✅");
           return;
@@ -17036,17 +17142,18 @@ var GitHubProvider = {
 // ===== 调度层（SyncManager）：按后端模式分发 push / pull ============
 // =====================================================================
 var _lastGhPush = 0;
-var GH_PUSH_INTERVAL = 5 * 60 * 1000; // 归档模式：同一设备至少 5 分钟一次，避免 commit 风暴
+var GH_PUSH_INTERVAL = 60 * 1000; // ★ v53.27：归档上传节流 5 分钟 → 1 分钟（多设备同步延迟主因；配合指纹跳过不会产生空提交）
 function _shouldGhPush() { return Date.now() - _lastGhPush > GH_PUSH_INTERVAL; }
 
-async function dispatchPush(manual) {
+async function dispatchPush(manual, opts) {
   var b = (g.syncBackend || "supabase");
   // ① Supabase（实时双向）：supabase / dual 模式下都写
   if (b === "supabase" || b === "dual") { try { await syncPush(manual); } catch (e) {} }
-  // ② GitHub：仅在「手动」或「归档节流到期」时写，杜绝频繁提交
+  // ② GitHub：仅在「手动」「退出强推」或「归档节流到期」时写
   var ghActive = (b === "github" || b === "dual");
   var ghManual  = (b === "github" && manual) || (b === "dual" && manual);
-  if (ghManual || (ghActive && _shouldGhPush())) {
+  var ghForce   = !!(opts && opts.forceGh); // v53.27：pagehide/beforeunload 退出前强制推一次（指纹未变则自动跳过）
+  if (ghManual || ghForce || (ghActive && _shouldGhPush())) {
     try { await GitHubProvider.push(manual); _lastGhPush = Date.now(); } catch (e) {}
   }
 }
@@ -17069,8 +17176,8 @@ function updateBackendHint() {
   if (!h) return;
   var map = {
     supabase: "<b>Supabase（实时双向）</b>：毫秒级多设备同步，需开通 Supabase 项目并配置 URL/Key。",
-    github:  "<b>GitHub（归档备份）</b>：每 5 分钟自动归档到仓库，零成本；首次用「从 GitHub 恢复归档」拉取。",
-    dual:    "<b>双写并存</b>：Supabase 实时双向 + GitHub 每 5 分钟归档备份，各司其职、永不对写。"
+    github:  "<b>GitHub（归档备份）</b>：每 1 分钟自动归档到仓库，零成本；首次用「从 GitHub 恢复归档」拉取。",
+    dual:    "<b>双写并存</b>：Supabase 实时双向 + GitHub 每 1 分钟归档备份，各司其职、永不对写。"
   };
   h.innerHTML = (map[g.syncBackend] || "")
     + '<br>约定：仅 Supabase 为实时真相源，GitHub 只做归档写入 —— 这是并存且不冲突的关键。';
