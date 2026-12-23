@@ -5,6 +5,42 @@
 --------------------------------------------------------------------------------
   version : 2026-10-18 · v53.0（手机版面：照 v50.2.1 的「标签一行 + 全宽控件一行」原生排版重做，间距收紧；电脑大屏保持原样）
   --------------------------------------------------------------------------------
+【v53.28 统计数字对账统一 + 错词已改正状态回滚修复】（基于 v53.27 增量修补；只动统计展示与错词合并，听写/判题/发音/词库不动）
+用户问题（截图 + 云端归档 dataVersion 24481 复算）：同一天四张卡片数字互相对不上 ——
+  听写统计「今日错误 7」、学习统计「本次正确 1 / 本次错误 0」、改错统计「错误 8 / 今日错误 6」。
+一、根因（逐项用云端真实快照复算确认）：
+  1. 学习统计「本次正确/错误」取自 nsC/nsW = 当前这一组听写（startQuiz 清零）。截图时刚新开一组、只答了 1 题
+     （1 对 0 错），而今日已答 30 题（23 对 7 错）→ 同一张卡片里「本次 1/0」与「今日总量 30」并存，必然看着对不上。
+  2. 改错统计按「错词个数」计（今日新错 6 个词，其中 1 个词错了 2 次 → 听写统计按次记 7），
+     且顶部「错误」= 未改正 + 本周期已改正（= 今日新错 6 + 昨日遗留 4 = 10 词），与「今日错误 6」本不是同一个量，
+     但标签同名、数字不同、手机端又看不到 title 提示 → 被当成互相矛盾。
+  3. 错词跨设备合并真 bug：mergeOneWord 旧版 fixed 取 OR（l.fixed || r.fixed）——
+     一台设备已改正(fixedAt=12-12)、另一台设备之后又答错(fixed=false, lastWrongAt=12-21)，
+     合并后 fixed 被旧状态强行改回 true（★ 云端快照实测：trainee / correspondent 两条 lastWrongAt 12-21 23:06 > fixedAt 12-12 19:17），
+     导致改错统计「未改正 0 / 改正率 100%」少算 2 个未改正错词，周口径 应改 11 只显示 9。
+     同时 mergeOneWord 未对 lastWrongAt 取大，可能被远端旧值回退。
+二、修改：
+  1. 【学习统计】「本次正确/本次错误」→「今日正确/今日错误」，与「今日总量/今日正确率」及听写统计·日完全同源
+     （今日正确 + 今日错误 ≡ 今日总量；学习统计与听写统计不再出现两个「本次/今日」错位）。
+  2. 【听写统计】标签写明单位「正确（次）/ 错误（次）」，口径说明补充「同一词错 2 次记 2 次」。
+  3. 【改错统计】单位写明「错词个数（个）」：首格改为「今日/本周/本月应改」（随标签变化），「今日错误」→「今日新错」，
+     「月错误量」→「本月应改」，「总错误量」→「累计错词」；新增可见对账行：
+       「今日新错 6 个 + 周期前遗留 4 个 = 应改 10 个（已改正 8 · 未改正 2）」
+       「听写统计的「错误」按作答次数（次）计；本卡按错词个数（个）计（同一词答错多次只算 1 个）」
+     手机端不依赖 title 悬浮提示也能看懂每个数字怎么来的、怎么加起来的。
+  4. 【错词合并】mergeOneWord 改为「按最近一次状态事件仲裁」：
+     每方状态时刻 = fixed ? (fixedAt || updated) : (lastWrongAt || updated)，晚者胜；未改正方胜出时清掉 fixedAt；
+     lastWrongAt 取双方较大值；fixed 仅在同一时刻并列时沿用 OR 兜底。杜绝旧「已改正」复活。
+  5. 【自愈】新增 healWrongBookState()：fixed=true 且 lastWrongAt > fixedAt（改正后又被答错、且没再改对）的条目
+     自动恢复为未改正（删除 fixedAt）。在 loadState / applySnapshotText / syncPull / updatePeriodFix 入口执行；
+     云端快照里 trainee、correspondent 两条历史脏数据首次打开即被纠正。
+三、验证（云端快照 dataVersion 24481 + 无头 Edge 复算，日/周/月三标签）：
+  学习统计 今日正确 23 / 今日错误 7 / 今日总量 30（77%）≡ 听写统计 23 次 / 7 次 / 30 次；
+  改错统计·日：今日新错 6 + 遗留 4 = 应改 10 = 已改正 8 + 未改正 2（80%），今日改错 8，本月应改 98，累计错词 539；
+  改错统计·周：新错 11 + 遗留 0 = 应改 11 = 已改正 9 + 未改正 2（82%）；
+  改错统计·月：新错 98 + 遗留 0 = 应改 98 = 已改正 96 + 未改正 2（98%）；
+  分册明细合计 ≡ 顶部（日内 10 = 8 + 2）；错词本 未改正 2 / 总 539；「账本正常」仍为绿。
+  --------------------------------------------------------------------------------
 【v53.27 多设备统计分账（CRDT）+ 归档同步提速】（用户反馈：学习/改错统计不准、多设备同步有延迟）
 1. 【根因A·统计】mergeStats 旧版按「日桶 × 单元取大」合并：两台设备同一天各自答题时只保留较大一方，
    合计必然小于真实作答次数（例：设备A答20题、设备B答10题，合并后只显示20，真实是30）。
@@ -1634,12 +1670,12 @@ body{padding-bottom:env(safe-area-inset-bottom,0px)}
   <div class="right">
     <div class="card">
       <h3>学习统计</h3>
-      <div style="font-size:11px;color:#94a3b8;margin:-6px 0 6px;line-height:1.5">口径：听写作答次数（正常听写 + 错词听写；不含错词巩固）</div>
+      <div style="font-size:11px;color:#94a3b8;margin:-6px 0 6px;line-height:1.5">口径：听写作答次数（正常听写 + 错词听写；不含错词巩固）· 今日正确 + 今日错误 = 今日总量，与听写统计同源</div>
       <div class="stats">
         <div class="stat"><div class="v" id="sRemain">0</div><div class="l">剩余新词 <span id="passLabel" class="pass-badge"></span></div></div>
         <div class="stat"><div class="v" id="sTotal">0</div><div class="l">本组总数</div></div>
-        <div class="stat"><div class="v" id="sCorrect">0</div><div class="l">本次正确</div></div>
-        <div class="stat"><div class="v" id="sWrong">0</div><div class="l">本次错误</div></div>
+        <div class="stat"><div class="v" id="sCorrect" style="color:#10b981">0</div><div class="l">今日正确</div></div>
+        <div class="stat"><div class="v" id="sWrong" style="color:#ef4444">0</div><div class="l">今日错误</div></div>
         <div class="stat"><div class="v" id="sTodayTotal">0</div><div class="l">今日总量</div></div>
         <div class="stat"><div class="v" id="sTodayRate">0%</div><div class="l">今日正确率</div></div>
         <div class="stat"><div class="v" id="sMonthHeard" style="color:#3b82f6">0</div><div class="l">📅 当月听写量</div></div>
@@ -1651,10 +1687,10 @@ body{padding-bottom:env(safe-area-inset-bottom,0px)}
     </div>
     <div class="card" style="margin-top:14px">
       <h3>听写统计 <span class="tabs"><span class="tab active" data-r="day">日</span><span class="tab" data-r="week">周</span><span class="tab" data-r="month">月</span></span></h3>
-      <div style="font-size:11px;color:#94a3b8;margin:-6px 0 0;line-height:1.5">口径：作答次数（正常 + 错词听写）· 答错与跳过计入错误</div>
+      <div style="font-size:11px;color:#94a3b8;margin:-6px 0 0;line-height:1.5">口径：作答次数（次）· 正常 + 错词听写 · 答错与跳过各计 1 次（同一词错 2 次记 2 次）</div>
       <div class="stats" style="grid-template-columns:repeat(2,1fr);margin-top:8px">
-        <div class="stat"><div class="v" id="pCorrect" style="color:#10b981">0</div><div class="l">正确</div></div>
-        <div class="stat"><div class="v" id="pWrong" style="color:#ef4444">0</div><div class="l">错误</div></div>
+        <div class="stat"><div class="v" id="pCorrect" style="color:#10b981">0</div><div class="l">正确（次）</div></div>
+        <div class="stat"><div class="v" id="pWrong" style="color:#ef4444">0</div><div class="l">错误（次）</div></div>
       </div>
       <div style="display:flex;height:14px;border-radius:7px;overflow:hidden;margin-top:10px;background:#f1f5f9">
         <div id="pCorrectBar" style="width:0%;height:100%;background:linear-gradient(90deg,#34d399,#10b981);transition:width .3s"></div>
@@ -1664,17 +1700,18 @@ body{padding-bottom:env(safe-area-inset-bottom,0px)}
     </div>
     <div class="card" style="margin-top:14px">
       <h3>改错统计 <span class="tabs"><span class="tab active" data-r="day">日</span><span class="tab" data-r="week">周</span><span class="tab" data-r="month">月</span></span></h3>
-      <div style="font-size:11px;color:#94a3b8;margin:-6px 0 6px;line-height:1.5">口径：错词个数 · 错误 = 未改正（含上月未改）+ 本周期已改正</div>
+      <div style="font-size:11px;color:#94a3b8;margin:-6px 0 6px;line-height:1.5">口径：错词个数（个，同一词只计 1 个）· 应改错词 = 本周期新错 + 周期前遗留未改 · 听写统计按「次」，本卡按「个」</div>
       <div class="stats">
-        <div class="stat"><div class="v" id="pError">0</div><div class="l">错误</div></div>
+        <div class="stat"><div class="v" id="pError">0</div><div class="l" id="pErrorLabel">今日应改</div></div>
         <div class="stat"><div class="v" id="pFixed">0</div><div class="l">已改正</div></div>
         <div class="stat"><div class="v" id="pUnfix">0</div><div class="l">未改正</div></div>
         <div class="stat"><div class="v" id="pTodayFix">0</div><div class="l">今日改错</div></div>
-        <div class="stat"><div class="v" id="pTodayWrong" style="color:#ef4444">0</div><div class="l">今日错误</div></div>
+        <div class="stat"><div class="v" id="pTodayWrong" style="color:#ef4444">0</div><div class="l">今日新错</div></div>
         <div class="stat"><div class="v" id="pFixRate">0%</div><div class="l">改正率</div></div>
-        <div class="stat"><div class="v" id="pMonthError" style="color:#ef4444">0</div><div class="l">📅 月错误量</div></div>
-        <div class="stat"><div class="v" id="pTotalError" style="color:#ef4444">0</div><div class="l">总错误量</div></div>
+        <div class="stat"><div class="v" id="pMonthError" style="color:#ef4444">0</div><div class="l">📅 本月应改</div></div>
+        <div class="stat"><div class="v" id="pTotalError" style="color:#ef4444">0</div><div class="l">累计错词</div></div>
       </div>
+      <div id="fixExplain" style="margin-top:8px;font-size:11px;color:#64748b;line-height:1.75;text-align:center"></div>
       <div id="fixBreakdown" style="margin-top:8px"></div>
     </div>
     <div class="card wrong-box" id="wrongBox" style="margin-top:14px">
@@ -2018,7 +2055,7 @@ body{padding-bottom:env(safe-area-inset-bottom,0px)}
     <!-- GitHub 一键同步（提交数据 → 触发 Actions 自动构建部署） -->
     <div class="gh-card">
       <h3>☁️ GitHub 同步 · 免费归档后端</h3>
-      <div style="font-size:11px;color:#64748b;margin:-4px 0 8px;">当前版本 <b>v53.27</b> · 统计口径 v53.24 定稿 + v53.27 多设备分账 · 如果统计数字仍与预期不符，请先确认手机已安装本版本（旧版本统计合并口径有缺陷）</div>
+      <div style="font-size:11px;color:#64748b;margin:-4px 0 8px;">当前版本 <b>v53.28</b> · 统计口径 v53.28 定稿（学习/听写按「次」、改错按「个」）+ v53.27 多设备分账 · 如果统计数字仍与预期不符，请先确认手机已安装本版本（旧版本统计合并口径有缺陷）</div>
       <div class="gh-desc">
         数据以单文件 <code>data/vocab.json</code> 存到你的仓库，<b>零成本、无需额外服务</b>，可与 Supabase 并存。<br>
         <b>模式说明：</b>选「GitHub」= 纯归档（每 1 分钟自动上传）；选「双写并存」= Supabase 实时双向 + GitHub 归档备份。<br>
@@ -2126,6 +2163,15 @@ function _wbEntryDefaults(v){
   return Object.assign({count:0,fixed:false,book:"",unit:"",pos:"",meaning:"",phonetic:"",updated:0,createdAt:0,lastInput:""}, v||{});
 }
 // 合并单个错词条目（l=本地, r=传入），返回较新一方为底的合并结果
+// ★ v53.28：错词条目的「状态时刻」= 最近一次改变 fixed 状态的事件时间：
+//   已改正 → fixedAt（缺失回落 updated）；未改正 → lastWrongAt（缺失回落 updated）。
+//   合并时状态时刻晚的一方胜出（LWW）。旧版 fixed 取 OR 会把旧设备的「已改正」复活，
+//   覆盖另一台设备之后的再次答错（实测 trainee / correspondent 被复活，未改正好 2 个词被吞）。
+function _wbStateTs(x){
+  x = x || {};
+  if(x.fixed) return Math.max(Number(x.fixedAt)||0, Number(x.updated)||0, Number(x.lastWrongAt)||0);
+  return Math.max(Number(x.lastWrongAt)||0, Number(x.updated)||0);
+}
 function mergeOneWord(l, r){
   l = l||{}; r = r||{};
   var lu = l.updated||0, ru = r.updated||0;
@@ -2137,23 +2183,50 @@ function mergeOneWord(l, r){
   else if(rcaV === lcaV && rcaV > 0){ out.cp = Math.max(l.cp||0, Number(r.cp)||0); out.cw = Math.max(l.cw||0, Number(r.cw)||0); out.ca = lcaV; }
   else { out.cp = l.cp||0; out.cw = l.cw||0; out.ca = lcaV; }
   out.cs = Math.max(l.cs||0, r.cs||0);
-  var wasFixed = !!(l.fixed || r.fixed);
+  // ★ v53.28：fixed 状态按「最近状态事件」仲裁（晚者胜；同刻并列才回落 OR 兜底）
+  var lts = _wbStateTs(l), rts = _wbStateTs(r);
+  var winner;
+  if(lts > rts) winner = l;
+  else if(rts > lts) winner = r;
+  else winner = (l.fixed || r.fixed) ? (l.fixed ? l : r) : l;
+  var wasFixed = !!winner.fixed;
   out.fixed   = wasFixed;
   out.updated = Math.max(lu, ru);
   out.lastInput = (ru >= lu) ? (r.lastInput||"") : (l.lastInput||"");
-  // ★ v20.6：fixedAt = 真实改正时刻，取早者（保留首次改正的源头时间）。
-  //   只有"双方都没 fixedAt 但合并后变 fixed"这种历史数据缺失场景，才回落到 updated；
-  //   这样导入/合并不会再制造"今日改正"。
-  var lfa = l.fixedAt||0, rfa = r.fixedAt||0;
-  if(lfa && rfa){ out.fixedAt = Math.min(lfa, rfa); }
-  else if(lfa || rfa){ out.fixedAt = lfa || rfa; }
-  else if(wasFixed){ out.fixedAt = Math.min(lu, ru) || 0; }
+  // lastWrongAt 取双方较大值（历史最近一次答错时刻，单调不回退）
+  var lwa = Number(l.lastWrongAt)||0, rwa = Number(r.lastWrongAt)||0;
+  if(lwa || rwa) out.lastWrongAt = Math.max(lwa, rwa); else delete out.lastWrongAt;
+  // fixedAt = 真实改正时刻：取胜出一方的 fixedAt（缺失回落 updated）；未改正则必须清掉
+  if(wasFixed){
+    var wfa = Number(winner.fixedAt)||0;
+    if(wfa) out.fixedAt = wfa;
+    else if(l.fixedAt || r.fixedAt){
+      var lfa0 = Number(l.fixedAt)||0, rfa0 = Number(r.fixedAt)||0;
+      out.fixedAt = (lfa0 && rfa0) ? Math.min(lfa0, rfa0) : (lfa0 || rfa0);
+    } else out.fixedAt = Math.min(lu, ru) || 0;
+  } else {
+    delete out.fixedAt;
+  }
   // ★ v23：createdAt = 首次出错时间，取早者（任一方有值则用更早的，永不被刷新）
   var lca = l.createdAt||0, rca = r.createdAt||0;
   if(lca && rca){ out.createdAt = Math.min(lca, rca); }
   else if(lca || rca){ out.createdAt = lca || rca; }
   else { out.createdAt = Math.min(lu, ru) || 0; }   // 历史缺失回落 updated，再回落 0
   return out;
+}
+// ★ v53.28 自愈：fixed=true 但「改正之后又被答错」（lastWrongAt > fixedAt）的脏条目恢复为未改正。
+//   正常路径 addWrong 会清 fixed/fixedAt、markDone 会写新 fixedAt，不会产生这种状态；
+//   只有旧版合并 OR-fixed 会造出「fixedAt 是旧的、lastWrongAt 是新的」——判定为未改正。
+function healWrongBookState(){
+  var n = 0;
+  Object.keys(g.wrongBook||{}).forEach(function(w){
+    var x = g.wrongBook[w];
+    if(!x || !x.fixed) return;
+    var fa = Number(x.fixedAt)||0, wa = Number(x.lastWrongAt)||0;
+    if(fa > 0 && wa > fa + 1000){ x.fixed = false; delete x.fixedAt; n++; }
+  });
+  if(n){ try{ console.info("[改错自愈] "+n+" 个错词在改正之后再次答错，已恢复为未改正"); }catch(e){} }
+  return n;
 }
 // 合并 wrongBook；acc={added,updated} 用于回显导入结果
 function mergeWrongBook(base, inc, acc){
@@ -2302,6 +2375,7 @@ function applySnapshotText(text, opts){
       }
     }
     // ★ v53.16：累计错词集合只增不减（合并/恢复都不清历史），并补录错词本里的词
+    try{ healWrongBookState(); }catch(e){}   // ★ v53.28：合并/恢复后纠正「改正后又被答错」的脏条目
     try{
       g.wrongEver = g.wrongEver || {};
       if(d.wrongEver && typeof d.wrongEver === "object"){
@@ -12483,6 +12557,7 @@ function init(){
 
     var saved = JSON.parse(localStorage.getItem("vocab_state")||"{}");
     if(saved.wrongBook) g.wrongBook = saved.wrongBook;
+    try{ healWrongBookState(); }catch(e){}   // ★ v53.28：纠正「改正后又被答错却被旧合并复活」的脏条目
     // ★ v53.16：恢复累计错词集合 wrongEver（旧存档无此字段 → 由 ensureWrongEver 从错词本回填）
     if(saved.wrongEver && typeof saved.wrongEver === "object") g.wrongEver = saved.wrongEver;
     try{ ensureWrongEver(); }catch(e){}
@@ -13874,10 +13949,9 @@ function renderStats(){
   var masteredCount = getMasteredCount(g.book, g.unit);
   var heardCount = getHeardSet(g.book, g.unit).size;
 
-  // 本次正确/错误（当前这一组听写：正常听写或错词听写；跨日 0 点清 0，由 reconcileSession 保证）
-  /* ★ v53.24：nsC/nsW = 当前听写组的对/错次数（正常听写、错词听写各自开组时清零）；错词巩固不改写这里。 */
-  document.getElementById("sCorrect").textContent = (g.nsC||0);
-  document.getElementById("sWrong").textContent = (g.nsW||0);
+  // 今日正确/今日错误：与「今日总量/今日正确率」、听写统计·日 完全同源（同一 td 桶）。
+  /* ★ v53.28：原「本次正确/本次错误」= nsC/nsW（当前这一组，startQuiz 清零），新开一组只答 1 题时显示 1/0，
+     与「今日总量 30」并排必然对不上（用户截图实锤）。现改回「今日」口径：今日正确 + 今日错误 ≡ 今日总量。 */
   // 本组总数 = 本次词量 = 当前队列长度；未开始时回退到 g.n
   // ★ v53.15：本组总数 = 正常听写当前队列长度（且队列须属于当前册/单元）；
   //   错词听写/错词巩固的队列（会动态追加，不是"本组"概念）与切换册后的过期队列一律回退「本次词量 g.n」
@@ -13914,11 +13988,9 @@ function renderStats(){
   var todayTotal = td.c + td.w;
   document.getElementById("sTodayTotal").textContent = todayTotal;
   document.getElementById("sTodayRate").textContent = todayTotal ? Math.round(100*td.c/todayTotal)+"%" : "0%";
-  // 今日未听写时，本次正确/错误也强制归0（覆盖内存残留/跨日未清场景）
-  if(!todayWritten){
-    document.getElementById("sCorrect").textContent = 0;
-    document.getElementById("sWrong").textContent = 0;
-  }
+  var elSC = document.getElementById("sCorrect"), elSW = document.getElementById("sWrong");
+  if(elSC){ elSC.textContent = td.c; try{ elSC.setAttribute("title", "今日听写作答答对次数（= 听写统计·日 正确；正常听写 + 错词听写）"); }catch(e){} }
+  if(elSW){ elSW.textContent = td.w; try{ elSW.setAttribute("title", "今日听写作答答错+跳过次数（= 听写统计·日 错误；含错词听写）"); }catch(e){} }
   // ★ v53.15：总正确率 = 全册累计（与「今日总量/听写统计」同为全册口径；原仅当前册，切册数字就变）
   // ★ v53.16：总正确率不再单独占统计格（该格改为「当月听写量」），改为格下小字提示，信息不丢
   recomputeTotals();
@@ -14007,15 +14079,17 @@ function updatePeriodFix(){
   /* ★ v53.24 改错统计口径（用户定稿：错词不分册；上月未改完的计入本月，错词本红笔注明「上月未改」）：
      本卡片只按「错词个数」计，同一个词只计 1 个；数据源 = g.wrongBook（与错词本同源）。
        · 未改正        = 当前错词本里还没改正的错词数 U（含上月未改；三个标签相同）
-       · 已改正(周期)  = 本周期内改对的错词数（fixedAt 落在本周期；含上月错、本周期改对的）
-       · 错误(周期)    = 未改正 + 已改正(周期) = 期初未改完（含上月未改）+ 本周期新错的词
-       · 改正率(周期)  = 已改正 ÷ 错误
+       · 应改(周期)    = 未改正 + 已改正(周期) = 本周期新错 + 周期前遗留未改
+       · 已改正(周期)  = 本周期内改对的错词数（fixedAt 落在本周期；含之前错、本周期改对的）
+       · 改正率(周期)  = 已改正 ÷ 应改
        · 今日改错      = 已改正(日) = 今天改对的错词数
-       · 今日错误      = 今天新错（含再错）的错词数（去重）
-       · 月错误量      = 错误(月)（锁月）
-       · 总错误量      = 历史累计错过的错词数（去重，锁总）
-     恒等式：已改正 + 未改正 ≡ 错误；Σ分册明细 ≡ 顶部；月标签 错误 ≡ 月错误量；日标签 已改正 ≡ 今日改错。
-     注意：听写统计/学习统计的「正确 / 错误」是作答次数口径（updatePeriodStats），与这里不是一回事。 */
+       · 今日新错      = 今天新错（含再错）的错词数（去重）
+       · 本月应改      = 应改(月)（锁月）
+       · 累计错词      = 历史累计错过的错词数（去重，锁总）
+     恒等式：已改正 + 未改正 ≡ 应改；应改 ≡ 本周期新错 + 周期前遗留；Σ分册明细 ≡ 顶部；月标签 应改 ≡ 本月应改；日标签 已改正 ≡ 今日改错。
+     注意：听写统计/学习统计的「正确 / 错误」是作答次数口径（updatePeriodStats，次），本卡是错词个数口径（个），不是一回事。
+     ★ v53.28：进入本函数先自愈「改正后又被答错却被旧合并复活为已改正」的脏条目。 */
+  try{ healWrongBookState(); }catch(e){}
   var daySince = getRangeStartTs("day");
   var monthSince = getRangeStartTs("month");
   var since = getRangeStartTs(mode);
@@ -14025,10 +14099,13 @@ function updatePeriodFix(){
   var fixedMonth = 0;     // 已改正（本月，锁月）
   var fixedToday = 0;     // 已改正（今日）
   var todayWrongN = 0;    // 今日新错（含再错）的错词数
+  var newInPeriod = 0;    // 本周期新错（含再错）的错词数（wrongEventAt 落在周期内）
   Object.keys(g.wrongBook||{}).forEach(function(w){
     var x = g.wrongBook[w];
     if(!x || isDiagnosticBook(w) || isDiagnosticBook(x.book||"")) return;
-    if(wrongEventAt(x) >= daySince) todayWrongN++;
+    var evt = wrongEventAt(x);
+    if(evt >= daySince) todayWrongN++;
+    if(evt >= since) newInPeriod++;
     if(!x.fixed){
       U++;
     } else {
@@ -14038,14 +14115,19 @@ function updatePeriodFix(){
       if(fa >= daySince) fixedToday++;
     }
   });
-  var err = U + fx;        // 错误 = 未改正 + 已改正(周期)
+  var err = U + fx;        // 应改(周期) = 未改正 + 已改正(周期)
   var unfix = U;           // 未改正
   var todayFix = fixedToday;
   var todayWrong = todayWrongN;
+  var carry = Math.max(0, err - newInPeriod);  // 周期前遗留未改（含周期内才改对的旧错词）
+  var modeText = mode==="day" ? "今日" : (mode==="week" ? "本周" : "本月");
+  var carryLabel = mode==="day" ? "周期前遗留" : (mode==="week" ? "上周遗留" : "上月遗留");
 
   // —— 渲染顶部卡片 ——
   var elPErr = document.getElementById("pError");
   elPErr.textContent = err;
+  var elPErrL = document.getElementById("pErrorLabel");
+  if(elPErrL) elPErrL.textContent = modeText + "应改";
   document.getElementById("pFixed").textContent = fx;
   document.getElementById("pUnfix").textContent = unfix;
   document.getElementById("pTodayFix").textContent = todayFix;
@@ -14053,16 +14135,23 @@ function updatePeriodFix(){
   if(elPTW) elPTW.textContent = todayWrong;
   document.getElementById("pFixRate").textContent = err ? Math.round(100*fx/err)+"%" : "0%";
   var elPME = document.getElementById("pMonthError");
-  if(elPME) elPME.textContent = U + fixedMonth;   // 月错误量 = 错误(月)（锁月）
+  if(elPME) elPME.textContent = U + fixedMonth;   // 本月应改 = 应改(月)（锁月）
   try{
-    elPErr.setAttribute("title", "本周期错词数（词口径）= 未改正（含上月未改）+ 本周期已改正；同一词只计 1 个");
-    document.getElementById("pFixed").setAttribute("title", "本周期内改对的错词个数（含上月错、本周期改对的）");
+    elPErr.setAttribute("title", modeText+"应改（词口径）= 未改正 + "+modeText+"已改正；同一词只计 1 个");
+    document.getElementById("pFixed").setAttribute("title", modeText+"内改对的错词个数（含之前错、"+modeText+"改对的）");
     document.getElementById("pUnfix").setAttribute("title", "当前错词本里还没改正的错词个数（上月未改完的继续计入；日/周/月三个标签相同）");
     document.getElementById("pTodayFix").setAttribute("title", "今天改对的错词个数（= 日标签「已改正」）");
-    if(elPTW) elPTW.setAttribute("title", "今天新错（含再错）的错词个数，同一个词今天错多次只计 1 个（词口径，不是听写错误次数）");
-    document.getElementById("pFixRate").setAttribute("title", "已改正 ÷ 错误（同一周期、同一批错词）");
-    if(elPME) elPME.setAttribute("title", "本月错词数 = 未改正（含上月未改）+ 本月已改正（锁月，= 月标签「错误」）");
+    if(elPTW) elPTW.setAttribute("title", "今天新错（含再错）的错词个数，同一个词今天错多次只计 1 个（词口径，不是听写统计的错误次数）");
+    document.getElementById("pFixRate").setAttribute("title", "已改正 ÷ 应改（同一周期、同一批错词）");
+    if(elPME) elPME.setAttribute("title", "本月应改 = 未改正（含上月未改）+ 本月已改正（锁月，= 月标签「应改」）");
   }catch(e){}
+  // 可见对账行（手机端看不到 title 悬浮提示，直接写清楚每个数字怎么加出来的）
+  var elFixEx = document.getElementById("fixExplain");
+  if(elFixEx){
+    elFixEx.innerHTML =
+      '<div>'+modeText+'新错 <b style="color:#1e3a5f">'+newInPeriod+'</b> + '+carryLabel+' <b style="color:#1e3a5f">'+carry+'</b> = 应改 <b style="color:#1e3a5f">'+err+'</b> 个（已改正 '+fx+' · 未改正 '+unfix+'）</div>'
+      + '<div style="color:#94a3b8">听写统计按作答次数（次）计，本卡按错词个数（个）计<br>同一词答错多次，听写统计记多次、本卡只算 1 个</div>';
+  }
 
   // 总错误量 = 历史累计错过的错词个数（去重，锁总；清空错词本后不减少）
   var elPTE = document.getElementById("pTotalError");
@@ -14381,7 +14470,7 @@ function renderFixBreakdown(mode){
   if(books.length===0){
     html += '<div class="bd-empty">本'+modeText+'无改错记录</div>';
   } else {
-    html += '<table class="bd-table"><thead><tr><th>分册</th><th>错误</th><th>已改正</th><th>未改正</th><th>改正率</th></tr></thead><tbody>';
+    html += '<table class="bd-table"><thead><tr><th>分册</th><th>应改</th><th>已改正</th><th>未改正</th><th>改正率</th></tr></thead><tbody>';
     books.forEach(function(bk){
       var m = map[bk];
       var unfix = m.total - m.fixed;
@@ -14418,7 +14507,7 @@ function renderFixBreakdown(mode){
   var sumDetail = 0;
   books.forEach(function(bk){ sumDetail += map[bk].total; });
   if(sumDetail !== topTotal){
-    console.warn("[改错恒等式] 明细之和("+sumDetail+") ≠ 顶部错误("+topTotal+") mode="+mode+"（口径不一致，需排查）");
+    console.warn("[改错恒等式] 明细之和("+sumDetail+") ≠ 顶部应改("+topTotal+") mode="+mode+"（口径不一致，需排查）");
   }
   el.innerHTML = html;
 }
@@ -15068,6 +15157,7 @@ function startConsMode(){
 }
 
 function renderWrong(){
+  try{ healWrongBookState(); }catch(e){}   // ★ v53.28：错词本与改错统计同一份自愈后的错词状态
   var ul = document.getElementById("wrongList");
   if(ul) ul.innerHTML = "";
   // ★ v53.12：错词本不分册、不分单元（全文件统一显示）；彻底排除「连通测试」等诊断探针错词
@@ -16661,6 +16751,7 @@ async function syncPull(manual){
       });
     }
     // 3) study_sessions（用于统计图表 + 本次会话计数同步）
+    try{ healWrongBookState(); }catch(e){}   // ★ v53.28：拉取云端错词后纠正「改正后又被答错」的脏条目
     var r3 = await syncWithTimeout(
       g.supa.from('study_sessions').select('*').eq('user_id',uid).order('date',{ascending:false}).limit(90),
       15000
