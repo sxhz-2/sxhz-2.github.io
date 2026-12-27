@@ -5,6 +5,75 @@
 --------------------------------------------------------------------------------
   version : 2026-10-18 · v53.0（手机版面：照 v50.2.1 的「标签一行 + 全宽控件一行」原生排版重做，间距收紧；电脑大屏保持原样）
   --------------------------------------------------------------------------------
+【v53.36 魔搭视觉链彻底移除 Intern-S1】（用户明确指令：Intern-S1 从梯队里彻底消失，错题本 10.336 同步）——
+   视觉降级链改为 Intern-S2-Preview → DeepSeek-V4.1-Flash-1214 两档；Intern-S1 系模型与其显示标签全部移除，401 兜底交由 AMD/智谱两家。
+【v53.35 魔搭识图换 Intern-S2-Preview + 实测校正全模型】（实测发现：魔搭 Intern-S1/InternVL3.5-241B 对部分账号返回
+      401 "user token expired"——是魔搭供应商侧对该模型的鉴权问题，不是 Key 过期；同一把 Key 调 Qwen 系正常）
+   ① 魔搭视觉首选改为 Intern-S2-Preview（Intern-S1 继任者，实测 200 且识图正确：红图 → 答「红色」）；
+      Intern-S1 → InternVL3.5-241B 保留为后备档（部分账号可用，401 时应用自动跳下一档）。
+   ② 魔搭文本档按 /v1/models 实测校正：Qwen3.8-Flash-Next ✅ → Qwen4-35B-A3B ✅ → Qwen3.8-27B ✅ →
+      DeepSeek-V4.1-Flash-1214 ✅（实测可接图）；已下线的 Qwen3.5-35B-A3B / DeepSeek-V4.1-Flash（基础名）
+      / DeepSeek-V4-Pro 从梯队移除（返回 400 "has no provider supported"）。
+   ③ 接力链不变：文本 = AMD Qwen4-35B → AMD DeepSeek-V4 → 魔搭 → 智谱 glm-4-flash；
+      视觉 = AMD DeepSeek-V4.1 → 魔搭 Intern-S2 → 智谱 glm-4v-flash。智谱内置 Key 永远兜底。
+【v53.34 全免费模型 · 文本/视觉两部分重新配置】（用户需求：所有模型重新配置，全部分为文本与视觉两部分的免费模型）
+   ① 服务商预设与模型梯队全部重排为「纯免费模型」，按 文本 / 视觉 两部分划分；
+      收费模型全部移出梯队：DeepSeek 官方付费接口整家移除，智谱 glm-4-plus/4.5/4v-plus、
+      硅基流动 72B/VL-32B、百炼 qwen-max 付费档不再进梯队。
+   ② 新增「魔搭 ModelScope」免费厂家（免费额度每天 2000 次、单模型 500 次，每日刷新）：
+      文本 Qwen3.8-Flash-Next → Qwen3.5-35B-A3B；视觉 Intern-S1（原生视觉）→ InternVL3.5-241B → Intern-S1-mini。
+   ③ 全免费梯队（失败自动换下一档 / 下一家，智谱内置 Key 永远兜底）：
+      文本 = AMD Qwen4-35B（快）→ AMD DeepSeek-V4（强）→ 魔搭 Qwen3.8-Flash-Next → 智谱 glm-4-flash；
+      视觉 = AMD DeepSeek-V4.1 → 魔搭 Intern-S1 → 智谱 glm-4v-flash。
+   ④ 每家 Key 独立记忆（ai_token_<厂家> 槽位）：填过 Key 的免费厂家自动加入接力链，
+      切换服务商不再互相覆盖 Key；「恢复默认」一键清空全部槽位。
+   ⑤ 没有免费视觉模型的厂家（硅基流动免费档只有文本）在拍照任务中整家自动跳过，换下一家。
+【v53.33 视觉模型独立设置 + 多厂家强模型梯队接力】（用户需求：像错题本一样分文本/视觉模型，按最强解题/拍照组合接力）
+   ① ⚙️ AI 配置新增「⑤ 视觉模型」独立设置（ai_model_vis 持久化），④ 改名「文本模型」；
+      选服务商自动填（AMD：文本 Qwen4-35B / 视觉 DeepSeek-V4.1-Flash）。
+   ② 多厂家梯队接力（错题本 10.328 同款排布）：
+      解题/对话 = AMD Qwen4-35B-A3B（快）→ AMD DeepSeek-V4-Flash（强）→ 智谱 glm-4-flash（内置 Key）；
+      拍照识图 = AMD DeepSeek-V4.1-Flash → AMD Qwen4-35B-A3B → 智谱 glm-4v-flash（内置 Key）。
+      家内按模型梯队降级；整家不可用（网络/限流/Key 全灭）才换下一家。
+   ③ 智谱接口 CORS 全开 + Key 内置 → 任何网络（含 4G、file://）直连可用，永远兜底。
+   ④ 主通道探活失败不再直接报错：有备用厂家时自动换道并提示。
+   ⑤ 请求统一单头标准鉴权（Authorization，Key 清洗空白），消除双头偶发挂起。
+【v53.32 AMD 直连优先（错题本同款稳定策略）】（用户反馈：手机端 AI 连不上；错题本 10.326 直连一直可用）
+   依据：APK WebView 的 file:// 页面不受跨域限制，直连 AMD 官方接口稳定可用。
+   修复：AMD 请求改为官方直连第一优先（Key 走标准 Authorization 单头、发送前清洗空白），
+   浏览器环境直连被 CORS 拦截时自动回退自建 ccwu 中转（x-proxy-token 门禁 + x-ai-key 单头）。
+   v53.29-v53.31 的中转优先策略废弃。
+【v53.31 AMD 改走自建 ccwu 中转】（用户反馈：手机端报「连不上（网络错误）」）
+   根因：发布平台门闸对 file://（Origin: null）请求直接 502/拦截，x-ai-key 与 Authorization
+   两种头都过不去 —— 该中转只适合网页端，手机端必挂。而自建 ccwu 中转（错题本同款）
+   对 Origin: null 完全放行、CORS *，实测全程 200。
+   修复：AMD 请求改走 app.sxhzxy.ccwu.cc/relay/chat?provider=amd（x-proxy-token 门禁 +
+   x-ai-key 单头传 Key，Key 发送前强清洗去空白）；ccwu 不通时回退官方直连。
+【v53.30 中转鉴权头修正（x-ai-key）】（用户反馈：填 Key 测试报 HTTP 401 Invalid bearer token；Key 本身有效，直连官方 200）
+   根因：发布平台的分享门闸把 Authorization 头当成平台登录令牌拦截校验，请求根本到不了中转服务
+   （此前用无效 Key 测试时误把门闸 401 当成了 AMD 官方响应，验证有疏漏）。
+   修复：走内置中转时把 Key 改放自定义头 x-ai-key（门闸不认识、原样放行），中转转发时转回标准
+   Authorization；回退官方直连时恢复原始请求头。中转服务端已同步修复并重新发布（地址不变），
+   已用真实 Key 端到端实测 HTTP 200（模型正常回话）。
+  --------------------------------------------------------------------------------
+【v53.29 接入 AMD Token Factory 免费模型】（只加 AI 服务商预设；统计/听写/判题/发音/词库/同步不动）
+用户要求：把公众号文章《AMD官方免费API，一把Key调DeepSeek和Qwen》里的免费模型接进 AI 助手。
+1. 【新增服务商预设「AMD Token Factory」】⚙️ AI 配置下拉新增第五家：
+   · 接口 https://developer.amd.com.cn/radeon/api/v1/chat/completions（OpenAI 兼容），
+     一把 rc- 开头的 Key 可调 DeepSeek-V4-Flash / Qwen4-35B-A3B / DeepSeek-V4.1-Flash 等十余个模型；
+   · 免费额度每天北京时间 0 点重置（常见 1 pts/天，约几百到几千次问答），限速：每分钟 20 次、并发 8；
+   · 注意模型 ID 不带日期后缀（卡片标题 DeepSeek-V4-Flash-0731 ≠ 请求用的 DeepSeek-V4-Flash）。
+2. 【模型梯队】文本链 Qwen4-35B-A3B（快·省额度）→ DeepSeek-V4-Flash（强·作文批改用）；
+   识图链 DeepSeek-V4.1-Flash → Qwen4-35B-A3B（文章确认这两家可传图）。
+   刻意不选 GLM-5.3-Flash / Qwen3.8 系：默认开「思考」，思考 token 计费扣额度。
+3. 【内置中转·只填 Key 即用】实测 AMD 官方接口不带任何 CORS 头（401/405 均无 Access-Control-Allow-Origin），
+   网页版 / APK WebView 直连会被浏览器拦截 —— 与 Supabase 同款问题。
+   解法：已代为部署并发布 AMD 中转服务（Node 转发 + CORS 头 + SSE 流式透传），直接内置为 AMD 预设接口地址
+   —— 用户只需选 AMD、填 rc- Key、点保存即可用，无需部署任何东西；
+   请求层加了兜底：内置中转连不上时自动回退官方直连再试一次（APK WebView 若开跨域许可可直连成功）；
+   长期自托管方案见随包附带的 amd-worker.js（部署后把③地址改成自己的 Worker 即可）。
+4. ⚙️ 面板说明文字同步更新（四家→五家，标注 AMD 免费与中转要求）；其余服务商行为零改动。
+  --------------------------------------------------------------------------------
 【v53.28 学习统计同源校准 + 全量状态同步】（用户反馈：学习统计与听写统计对不上；要求学习设置与全部功能状态跨设备同步）
 1.【学习统计·今日正确/今日错误】改读【今日日期桶】—— 与「听写统计·日」完全同源（此前读本机
    会话计数器 nsC/nsW 且被「本机今天是否作答过」门控：另一台设备同步来的今日作答在本机显示
@@ -1592,7 +1661,6 @@ body{padding-bottom:env(safe-area-inset-bottom,0px)}
 <div class="header">
   <h1>外研版高中英语单词背诵</h1>
   <div class="info" id="hdrInfo">加载中…</div>
-  <div style="font-size:10px;opacity:.85;color:rgba(255,255,255,.85);margin-top:2px;letter-spacing:1px">✔ 手机适配版 · 10-19</div>
 </div>
 <div class="container" id="mainContainer">
   <div class="left">
@@ -15105,7 +15173,7 @@ function openConsFullscreen(){ var el = document.getElementById("consFsOverlay")
 function closeConsFullscreen(){ var el = document.getElementById("consFsOverlay"); if(el){ el.classList.remove("open"); document.body.style.overflow=""; } }
 // ★ v53.26：错词巩固「打印清单」——把永久错词账本全部错词按册/单元分组排成 A4 打印页；
 //   支持 window.print()（浏览器/部分 WebView 可直接打印或存 PDF）与「复制全部」纯文本兜底。
-var APP_VERSION = "v53.26";
+var APP_VERSION = "v53.35";
 function buildConsPrintData(){
   var st = consCalc(), N = st.N;
   var rows = st.list.slice();
@@ -65515,6 +65583,8 @@ window.VOCAB = {
       LS.setItem("ai_proxy", ZP_URL);
       LS.setItem("ai_token", ZP_KEY);
       LS.setItem("ai_model", "glm-4-flash");
+      /* ★ v53.34：视觉模型默认也给免费档 glm-4v-flash（文本/视觉两部分开箱即用） */
+      if (!LS.getItem("ai_model_vis")) LS.setItem("ai_model_vis", "glm-4v-flash");
     }
     /* 清掉旧的「网关不可达」缓存，避免 5 分钟内被误判拦住 */
     try { var o = JSON.parse(LS.getItem("gw_probe_v1") || "null"); if (o && !o.ok) LS.removeItem("gw_probe_v1"); } catch (e) {}
@@ -65545,38 +65615,60 @@ window.VOCAB = {
    *     · 阿里百炼 qwen-plus：每模型 100 万 token、90 天有效
    *     · DeepSeek：需充值（约 1 元起），能力最强
    * ============================================================ */
+  /* ============================================================
+     * ★ v53.34：服务商预设全部重排为「纯免费模型」，按 文本 / 视觉 两部分划分。
+     *   收费模型一律不进预设与梯队；没有免费视觉模型的厂家 vision 留空（拍照任务自动跳过该家）。
+     *   免费现状：
+     *     · 智谱 glm-4-flash / glm-4v-flash：永久免费、无 token 上限（需实名认证）
+     *     · AMD Token Factory：免费调 DeepSeek/Qwen 系，额度每天 0 点重置
+     *     · 魔搭 ModelScope：免费额度每天 2000 次、单模型 500 次，每日刷新
+     *     · 硅基流动：免费档仅文本模型（Qwen3-8B 等），识图请用 AMD / 魔搭 / 智谱
+     *     · 阿里百炼：新用户每模型 100 万 token 免费额度（90 天有效）
+     *   （DeepSeek 官方接口需充值，v53.34 起整家移除）
+     * ============================================================ */
   var PROVIDERS = {
     "zhipu": {
-      name: "智谱 GLM（glm-4-flash 永久免费）",
+      name: "智谱 GLM（glm-4-flash 永久免费·Key 已内置）",
       url: "https://open.bigmodel.cn/api/paas/v4/chat/completions",
       text: "glm-4-flash",
       vision: "glm-4v-flash",
       keyUrl: "https://open.bigmodel.cn",
-      tip: "手机号注册 → 实名认证 → 控制台「API Keys」新建。glm-4-flash 永久免费、无 token 上限。"
+      tip: "手机号注册 → 实名认证 → 控制台「API Keys」新建。glm-4-flash（文本）与 glm-4v-flash（视觉）都永久免费、无 token 上限。本厂 Key 已内置，不填也能用，是永远兜底的最后一档。"
+    },
+    "amd": {
+      name: "AMD Token Factory（免费·额度每天重置·推荐首选）",
+      /* ★ v53.29：接口地址已内置 AI 代部署的中转服务（官方接口无 CORS 头，网页/APK 直连被拦）。
+         中转只做转发、不存 Key；若日后中转失效，请求层会自动回退官方直连，
+         或用随包附带的 amd-worker.js 自部署后把③地址换成自己的 Worker。 */
+      url: "https://a4151b00649fe443a.app.workbuddy.host/amd/chat/completions?sharecode=2H3VRAC5GE",
+      text: "Qwen4-35B-A3B",
+      vision: "DeepSeek-V4.1-Flash",
+      keyUrl: "https://developer.amd.com.cn/radeon",
+      tip: "登录 developer.amd.com.cn/radeon → 顶部 TOKEN FACTORY → 自动生成 rc- 开头的 Key（部分新账号需先过审核或在积分页兑换一次积分才能建 Key）。免费调 DeepSeek/Qwen 系模型，额度每天北京时间 0 点重置，限速每分钟 20 次。文本 Qwen4-35B-A3B（快）/ DeepSeek-V4-Flash（强）；视觉 DeepSeek-V4.1-Flash。接口地址已内置中转、不用改。"
+    },
+    "modelscope": {
+      name: "魔搭 ModelScope（免费额度每天重置·Intern-S2 原生视觉）",
+      url: "https://api-inference.modelscope.cn/v1/chat/completions",
+      text: "Qwen/Qwen3.8-Flash-Next",
+      vision: "Shanghai_AI_Laboratory/Intern-S2-Preview",
+      keyUrl: "https://modelscope.cn",
+      tip: "modelscope.cn 登录 → 右上头像 → 账号设置 → 访问令牌 → 新建（ms- 开头）。免费额度每天 2000 次、单模型 500 次，每日刷新。文本 Qwen3.8-Flash-Next（与百炼同源）/ Qwen4-35B-A3B（快答）；视觉 Intern-S2-Preview（上海AI实验室·原生视觉·实测识图最准）→ DeepSeek-V4.1-Flash-1214。错题本同款主力免费厂家。"
     },
     "siliconflow": {
-      name: "硅基流动（有永久免费模型）",
+      name: "硅基流动（免费档·仅文本模型）",
       url: "https://api.siliconflow.cn/v1/chat/completions",
       text: "Qwen/Qwen3-8B",
-      vision: "Qwen/Qwen2.5-VL-32B-Instruct",
+      vision: "",
       keyUrl: "https://cloud.siliconflow.cn",
-      tip: "手机号注册 →「API 密钥」创建。Qwen3-8B 等一批模型永久免费（0 元）。"
+      tip: "手机号注册 →「API 密钥」创建。Qwen3-8B、Qwen2.5-7B-Instruct 等一批文本模型永久免费（0 元）。⚠️ 免费档没有视觉模型，拍照识图会自动跳过本家、改走 AMD / 魔搭 / 智谱。"
     },
     "dashscope": {
-      name: "阿里百炼（通义千问）",
+      name: "阿里百炼（新用户免费额度）",
       url: "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions",
-      text: "qwen-plus",
+      text: "qwen-flash",
       vision: "qwen-vl-plus",
       keyUrl: "https://bailian.console.aliyun.com",
-      tip: "阿里云账号登录 → 开通千帆/百炼 → 创建 API Key。部分模型有免费额度。"
-    },
-    "deepseek": {
-      name: "DeepSeek（能力最强，需充值）",
-      url: "https://api.deepseek.com/chat/completions",
-      text: "deepseek-chat",
-      vision: "",
-      keyUrl: "https://platform.deepseek.com",
-      tip: "注册 →「API Keys」创建 → 需充值（约 1 元起）。中文与推理能力最强。"
+      tip: "阿里云账号登录 → 开通百炼 → 创建 API Key。新用户每模型 100 万 token 免费额度（90 天有效）。文本 qwen-flash（免费档）/ qwen-turbo；视觉 qwen-vl-plus。"
     },
     "custom": {
       name: "自定义（我自己填地址）",
@@ -65585,31 +65677,35 @@ window.VOCAB = {
       tip: "填任何 OpenAI 兼容的 /chat/completions 地址与模型名。"
     }
   };
-  /* ★ v53.9：各服务商的模型梯队（由快到慢，自动按需调用）
-     · text：常规任务，从最快的开始，失败/限流自动升到下一档
-     · strong：需要质量的场景（作文批改、完型重写）
-     · vision：识图
-     —— 只列各家「全能型」模型，未开通的会 404 并被自动跳过 */
+  /* ★ v53.34：各服务商的「纯免费」模型梯队（文本 / 视觉两部分，失败/限流自动降级）。
+     收费模型一律不进梯队（智谱 glm-4-plus/4.5/4v-plus、硅基流动 72B/VL-32B、
+     百炼 qwen-max、DeepSeek 官方付费接口 v53.34 起全部移除）。
+     —— 未开通的会 404 并被自动跳过 */
   var PROVIDER_CHAINS = {
     zhipu: {
-      text: ["glm-4-flash", "glm-4-air", "glm-4-plus", "glm-4.5"],
-      strong: "glm-4-plus",
-      vision: ["glm-4v-flash", "glm-4v-plus"]
+      text: ["glm-4-flash"],
+      strong: "glm-4-flash",
+      vision: ["glm-4v-flash"]
+    },
+    amd: {
+      text: ["Qwen4-35B-A3B", "DeepSeek-V4-Flash"],
+      strong: "DeepSeek-V4-Flash",
+      vision: ["DeepSeek-V4.1-Flash", "Qwen4-35B-A3B"]
+    },
+    modelscope: {
+      text: ["Qwen/Qwen3.8-Flash-Next", "Qwen/Qwen4-35B-A3B", "Qwen/Qwen3.8-27B", "deepseek-ai/DeepSeek-V4.1-Flash-1214"],
+      strong: "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+      vision: ["Shanghai_AI_Laboratory/Intern-S2-Preview", "deepseek-ai/DeepSeek-V4.1-Flash-1214"]
     },
     siliconflow: {
-      text: ["Qwen/Qwen3-8B", "Qwen/Qwen2.5-7B-Instruct", "Qwen/Qwen2.5-72B-Instruct"],
-      strong: "Qwen/Qwen2.5-72B-Instruct",
-      vision: ["Qwen/Qwen2.5-VL-32B-Instruct"]
+      text: ["Qwen/Qwen3-8B", "Qwen/Qwen2.5-7B-Instruct"],
+      strong: "Qwen/Qwen2.5-7B-Instruct",
+      vision: []
     },
     dashscope: {
-      text: ["qwen-flash", "qwen-turbo", "qwen-plus", "qwen-max"],
+      text: ["qwen-flash", "qwen-turbo"],
       strong: "qwen-plus",
-      vision: ["qwen-vl-plus", "qwen-vl-max"]
-    },
-    deepseek: {
-      text: ["deepseek-chat", "deepseek-reasoner"],
-      strong: "deepseek-chat",
-      vision: []
+      vision: ["qwen-vl-plus"]
     }
   };
   function aiProviderKey(){
@@ -65642,6 +65738,8 @@ window.VOCAB = {
     return TEXT_MODEL;
   }
   function curVisionModel(){
+    /* ★ v53.33：⑤ 视觉模型手动设置优先（ai_model_vis），没设置用服务商预设 */
+    try { var mv = localStorage.getItem("ai_model_vis"); if (mv) return mv; } catch(e){}
     var pk = aiProviderKey();
     if (pk && PROVIDERS[pk]) return PROVIDERS[pk].vision || "";
     return VISION_MODEL;
@@ -65659,6 +65757,61 @@ window.VOCAB = {
   }
   function extend(a, b) { for (var k in b) if (Object.prototype.hasOwnProperty.call(b, k)) a[k] = b[k]; return a; }
 
+  /* ★ v53.29：AI 请求统一入口 + AMD 多通道兜底。
+     内置中转连不上（网络层 TypeError，通常是中转失效或被网络拦截）时，
+     自动回退 AMD 官方直连再试一次 —— APK WebView 若开了跨域许可可直连成功。
+     其他服务商行为完全不变（fetch 原样）。 */
+  function AMD_DIRECT_URL() { return "https://developer.amd.com.cn/radeon/api/v1/chat/completions"; }
+  /* AMD 专用中转（与错题本同一套自建 Worker，file:// WebView 实测友好：CORS *、Origin null 放行） */
+  function AMD_RELAY_URL() { return "https://app.sxhzxy.ccwu.cc/relay/chat?provider=amd"; }
+  function AMD_RELAY_TOKEN() {
+    try { var t = localStorage.getItem("ai_relay_token"); if (t) return String(t).trim(); } catch (e) {}
+    return "rly_j5f8yty9hea646tu5wgx";
+  }
+  function cleanKey(k) { return String(k == null ? "" : k).replace(/\s+/g, ""); }
+  function aiFetch(url, init) {
+    /* ★ v53.32：AMD 直连优先（错题本 10.332 同款策略，已实测稳定）。
+       依据：APK WebView 的 file:// 页面不受浏览器跨域限制，直连 AMD 官方接口
+       稳定可用（错题本 10.326 起一直如此）；浏览器（在线版）直连会被 CORS
+       快速拦截（TypeError），此时回退自建 ccwu 中转（file:// 与网页都放行，
+       实测 200）。协议：x-proxy-token=中转门禁口令 + x-ai-key=上游 Key（单头
+       传递，双头并发会让 Worker 偶发挂起），Key 发送前强清洗去空白。 */
+    try {
+      if (aiProviderKey() === "amd" && String(url).indexOf("workbuddy.host") >= 0
+          && init && init.body) {
+        var _di = {};
+        for (var _dk in init) {
+          if (Object.prototype.hasOwnProperty.call(init, _dk)) _di[_dk] = init[_dk];
+        }
+        /* 直连：只带 Content-Type + 清洗后的标准 Authorization（去掉 x-proxy-token 双头） */
+        _di.headers = { "Content-Type": "application/json",
+                        "Authorization": "Bearer " + cleanKey(proxyToken()) };
+        return fetch(AMD_DIRECT_URL(), _di).catch(function (e1) {
+          if (!e1 || (e1.name !== "TypeError" && String(e1.message || "").indexOf("Failed to fetch") < 0)) throw e1;
+          try { window.DBG && window.DBG("AMD 直连被拦（网页环境），回退 ccwu 中转"); } catch (e2) {}
+          var _i2 = {};
+          for (var _ik in init) {
+            if (Object.prototype.hasOwnProperty.call(init, _ik)) _i2[_ik] = init[_ik];
+          }
+          _i2.headers = { "Content-Type": "application/json",
+                          "x-proxy-token": AMD_RELAY_TOKEN(),
+                          "x-ai-key": cleanKey(proxyToken()) };
+          return fetch(AMD_RELAY_URL(), _i2);
+        });
+      }
+    } catch (eR) {}
+    var p = fetch(url, init);
+    try {
+      if (aiProviderKey() !== "amd") return p;
+      if (String(url).indexOf("developer.amd.com.cn") >= 0) return p;
+      return p.catch(function (e1) {
+        if (!e1 || (e1.name !== "TypeError" && String(e1.message || "").indexOf("Failed to fetch") < 0)) throw e1;
+        try { window.DBG && window.DBG("AMD 中转连不上，自动回退官方直连重试"); } catch (e2) {}
+        return fetch(AMD_DIRECT_URL(), init);
+      });
+    } catch (e3) { return p; }
+  }
+
   // ================= 模型注册表与路由 =================
   var MODEL_LABEL = {
     "auto": "智能自动",
@@ -65666,7 +65819,23 @@ window.VOCAB = {
     "stepfun/step-5-preview-free": "StepFun 多模态",
     "nvidia/nemotron-3-ultra-550b-a55b:free": "旗舰 550B",
     "kilo-auto/free": "自动免费池",
-    "inclusionai/ling-3.1-flash": "Ling 3.1 Flash"
+    "inclusionai/ling-3.1-flash": "Ling 3.1 Flash",
+    "DeepSeek-V4-Flash": "AMD·DeepSeek V4",
+    "Qwen4-35B-A3B": "AMD·Qwen4 35B",
+    "DeepSeek-V4.1-Flash": "AMD·DeepSeek V4.1（识图）",
+    "glm-4-flash": "智谱·GLM-4 Flash",
+    "glm-4v-flash": "智谱·GLM-4V Flash（识图）",
+    "Qwen/Qwen3.8-Flash-Next": "魔搭·Qwen3.8-Flash-Next",
+    "Qwen/Qwen4-35B-A3B": "魔搭·Qwen4-35B（快答）",
+    "Qwen/Qwen3.8-27B": "魔搭·Qwen3.8-27B",
+    "deepseek-ai/DeepSeek-V4.1-Flash-1214": "魔搭·DeepSeek-V4.1",
+    "Shanghai_AI_Laboratory/Intern-S2-Preview": "魔搭·Intern-S2（识图·最准）",
+    "OpenGVLab/InternVL3_5-241B-A28B": "魔搭·InternVL3.5-241B（识图）",
+    "Qwen/Qwen3-8B": "硅基流动·Qwen3-8B",
+    "Qwen/Qwen2.5-7B-Instruct": "硅基流动·Qwen2.5-7B",
+    "qwen-flash": "百炼·Qwen-Flash",
+    "qwen-turbo": "百炼·Qwen-Turbo",
+    "qwen-vl-plus": "百炼·Qwen-VL-Plus（识图）"
   };
   var TEXT_MODEL = "poolside/laguna-s-2.1:free";      // 文本任务默认（直答型，首字约 2 秒）
   var VISION_MODEL = "stepfun/step-5-preview-free";   // 识图任务强制（免费模型中仅它支持图片）
@@ -65721,6 +65890,57 @@ window.VOCAB = {
     var out = [];
     chain.forEach(function (m) { if (m && out.indexOf(m) < 0) out.push(m); });
     return out;
+  }
+
+  /* ============================================================
+     ★ v53.33 多厂家强模型梯队接力（错题本同款排布）：
+     · 解题/文本：AMD（Qwen4-35B-A3B 快 → DeepSeek-V4-Flash 强）→ 智谱（glm-4-flash）
+     · 拍照/视觉：AMD（DeepSeek-V4.1-Flash）→ 智谱（glm-4v-flash）
+     每家内部先按自家模型梯队降级；整家不可用（网络/限流/Key 全灭）才换下一家。
+     智谱接口 CORS 全开 + Key 已内置 → 任何网络（含 4G、file:// 页面）直连可用，
+     是永远兜底的最后一档。 */
+  var BUILTIN_ZHIPU_KEY = "975e9bcec2554b6c9b7482cef4a4cf0c.UoWtMYoYkNftUEUB";
+  /* ★ v53.34：每家 Key 独立槽位（ai_token_<厂家>），切换服务商不互相覆盖；
+     填过 Key 的免费厂家自动按顺序加入接力链：当前家 → AMD → 魔搭 → 其他 → 智谱（内置 Key，永远兜底） */
+  function providerSlotKey(pk) {
+    try { var k = localStorage.getItem("ai_token_" + pk); if (k) return String(k); } catch (e) {}
+    return "";
+  }
+  function relayProviderChain() {
+    var cur = aiProviderKey();
+    var out = [];
+    if (cur && PROVIDERS[cur]) out.push(cur);
+    ["amd", "modelscope", "siliconflow", "dashscope"].forEach(function (pk) {
+      if (pk !== cur && out.indexOf(pk) < 0 && PROVIDERS[pk] && providerSlotKey(pk)) out.push(pk);
+    });
+    if (out.indexOf("zhipu") < 0) out.push("zhipu");
+    return out;
+  }
+  function relayProviderKey(pk) {
+    var slot = providerSlotKey(pk);
+    if (slot) return cleanKey(slot);
+    if (pk === aiProviderKey()) return cleanKey(proxyToken());
+    if (pk === "zhipu") return BUILTIN_ZHIPU_KEY;
+    return "";
+  }
+  function relayProviderUrl(pk) {
+    return (PROVIDERS[pk] && PROVIDERS[pk].url) || proxyUrl();
+  }
+  function relayModelChain(pk, task, primary) {
+    var C = PROVIDER_CHAINS[pk] || {};
+    var isVis = (task === "photo");
+    var base = isVis ? (C.vision || []).slice() : (C.text || []).slice();
+    /* ★ v53.34：该家没有免费视觉模型（如硅基流动免费档只有文本）→ 整家跳过，直接换下一家 */
+    if (isVis && !base.length) return [];
+    if (!isVis && C.strong && base.indexOf(C.strong) < 0) base.push(C.strong);
+    if (primary) base = [primary].concat(base);
+    var out = [];
+    base.forEach(function (m) { if (m && out.indexOf(m) < 0) out.push(m); });
+    return out;
+  }
+  function relayHeaders(pk, pkey) {
+    /* 单头标准鉴权（x-proxy-token 双头会偶发挂起，v53.31 已证实），Key 发送前清洗空白 */
+    return { "Content-Type": "application/json", "Authorization": "Bearer " + cleanKey(pkey) };
   }
 
   function $(id) { return document.getElementById(id); }
@@ -66043,7 +66263,7 @@ window.VOCAB = {
          原因：标准 OpenAI 兼容端点（智谱/硅基流动/DeepSeek/百炼）只注册 POST，
          GET 会返回 404/405 —— 旧版用 GET 探活会把「明明配好了」误判成「不可用」，
          从而一直走离线兜底，用户以为 AI 没配好。POST + max_tokens:1 才是准确判定。 */
-      fetch(proxyUrl(), {
+      aiFetch(proxyUrl(), {
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify({
@@ -66079,7 +66299,10 @@ window.VOCAB = {
 
   // ================= 调用：流式（快），带失败降级 =================
   /** 单次流式尝试；首字 15 秒超时（思考型模型的 reasoning 也算首字） */
-  async function attemptStream(model, messages, opts, onDelta) {
+  async function attemptStream(model, messages, opts, onDelta, _pk, _pkey) {
+    /* ★ v53.33：_pk/_pkey 指定厂家（多厂家接力用），缺省沿用当前配置 */
+    var _reqUrl = (_pk && PROVIDERS[_pk] && PROVIDERS[_pk].url) || proxyUrl();
+    var _reqHdr = _pkey ? relayHeaders(_pk, _pkey) : authHeaders();
     var body = {
       model: model,
       messages: messages,
@@ -66095,12 +66318,12 @@ window.VOCAB = {
     function armTimer(){ if(timer) clearTimeout(timer); timer = setTimeout(function(){ timedOut = true; try { ctrl.abort(); } catch(e){} }, idleMs); }
     armTimer();
     var res;
-    window.DBG("AI 请求: " + proxyUrl() + " model=" + model);
+    window.DBG("AI 请求: " + _reqUrl + " model=" + model);
     var t0 = Date.now();
     try {
-      res = await fetch(proxyUrl(), {
+      res = await aiFetch(_reqUrl, {
         method: "POST",
-        headers: authHeaders(),
+        headers: _reqHdr,
         body: JSON.stringify(body),
         signal: ctrl.signal
       });
@@ -66108,8 +66331,8 @@ window.VOCAB = {
     } catch (e) {
       clearTimeout(timer);
       var err = timedOut
-        ? new Error("AI 网关响应超时（" + Math.round(idleMs/1000) + " 秒无数据，当前地址：" + proxyUrl() + "）。请重试；若反复超时请检查网络")
-        : new Error("AI 网关连不上（当前地址：" + proxyUrl() + "）。请检查手机网络；若从未部署过后端服务，请按《asr-worker部署说明.md》部署 Cloudflare Worker（含 /chat 与 /asr），然后点右上角 ⚙️ 把网关地址改成你的 Worker 地址");
+        ? new Error("AI 网关响应超时（" + Math.round(idleMs/1000) + " 秒无数据，当前地址：" + _reqUrl + "）。请重试；若反复超时请检查网络")
+        : new Error("AI 网关连不上（当前地址：" + _reqUrl + "）。请检查手机网络；若反复失败请点右上角 ⚙️ 换服务商");
       err.reason = timedOut ? "响应超时" : "网关连不上";
       throw err;
     }
@@ -66170,75 +66393,104 @@ window.VOCAB = {
     return { content: contentFull, reasoning: reasoningFull, text: contentFull || reasoningFull };
   }
 
-  /** 流式 + 自动降级：未出首字前失败/超时 → 切换下一模型；已开始输出则不切 */
+  /** ★ v53.33 流式 + 多厂家强模型梯队接力：
+      当前厂家内按模型梯队降级（未出首字失败/超时 → 下一模型）；
+      整家不可用 → 换下一家（智谱内置 Key，任何网络直连可用）。
+      已开始输出则不切换。 */
   async function callKiloStream(messages, opts, onDelta) {
     opts = opts || {};
     var task = opts.task || "text";
     /* ★ v53.10 当日总结：AI 助手调用 + 功能分类 */
     try { if (window.dsBumpAI) window.dsBumpAI(task); } catch (e) {}
     var primary = opts.model || pickModel(task);
-    var chain = buildChain(primary, task === "photo");
     var notice = "";
     var lastErr = null;
-    // ★ v50.1：先探活——网关不可达立即报错，不再 4 个模型逐个盲等 45s
+    var _curPk = aiProviderKey();
+    var _provs = relayProviderChain();
+    // ★ v50.1 探活 + v53.33 改进：主通道不可达时不再直接报错——有备用厂家就自动换道
     if (!opts.skipGwProbe) {
       var gwAlive = await new Promise(function (res) { gwProbe(res); });
-      if (!gwAlive) throw gwUnreachableErr();
+      if (!gwAlive) {
+        if (_provs.length <= 1) throw gwUnreachableErr();
+        notice = "⚠️ 主通道不可达（" + (gwLastErr || "网络错误") + "），已自动改走备用通道（智谱内置 Key）";
+        _provs = _provs.filter(function (p) { return p !== _curPk; });
+        if (!_provs.length) throw gwUnreachableErr();
+      }
     }
-    for (var i = 0; i < chain.length; i++) {
-      var model = chain[i];
-      var localStarted = false;
-      try {
-        var result = await attemptStream(model, messages, opts, function (c, rz) {
-          localStarted = true;
-          onDelta(c, rz, notice);
-        });
-        result.model = model;
-        result.notice = notice;
-        return result;
-      } catch (e) {
-        lastErr = e;
-        if (localStarted) throw e; // 流式已开始，不中途切换
-        if (/prompt\s*['"]?agree|\b5016\b/i.test(String(e.message || ""))) {
-          e.reason = "模型需授权";
-          e.message = "视觉模型不可用：供应商要求先授权（agree）。请点右上角 ⚙️ 改用「智谱 GLM（glm-4v-flash）」或「硅基流动 Qwen2.5-VL」。";
-        }
-        if (!e.reason) { e.reason = "网关连不上"; }
-        var next = chain[i + 1];
-        if (next) {
-          notice = "⚠️ " + modelLabel(model) + " 不可用（" + (e.reason || "错误") + "），已自动切换为 " + modelLabel(next);
-        } else {
-          notice = "⚠️ " + modelLabel(model) + " 不可用（" + (e.reason || "错误") + "），可稍后重试或手动切换模型；若从未部署过后端：点右上角 ⚙️ 配置 AI 网关（Worker 部署包装开即用）";
+    for (var pi = 0; pi < _provs.length; pi++) {
+      var pk = _provs[pi];
+      var pkey = relayProviderKey(pk);
+      if (!pkey) continue;
+      var chain = relayModelChain(pk, task, pi === 0 ? primary : null);
+      for (var i = 0; i < chain.length; i++) {
+        var model = chain[i];
+        var localStarted = false;
+        try {
+          var result = await attemptStream(model, messages, opts, function (c, rz) {
+            localStarted = true;
+            onDelta(c, rz, notice);
+          }, pk, pkey);
+          result.model = model;
+          result.notice = notice;
+          return result;
+        } catch (e) {
+          lastErr = e;
+          if (localStarted) throw e; // 流式已开始，不中途切换
+          if (/prompt\s*['"]?agree|\b5016\b/i.test(String(e.message || ""))) {
+            e.reason = "模型需授权";
+            e.message = "视觉模型不可用：供应商要求先授权（agree）。请在 ⚙️ 换一家服务商，或等接力自动切到下一家。";
+          }
+          if (!e.reason) { e.reason = "网关连不上"; }
+          var next = chain[i + 1];
+          var np = _provs[pi + 1];
+          if (next) {
+            notice = "⚠️ " + modelLabel(model) + " 不可用（" + (e.reason || "错误") + "），已自动切换为 " + modelLabel(next);
+          } else if (np) {
+            notice = "⚠️ " + (PROVIDERS[pk] ? PROVIDERS[pk].name : pk) + " 整体不可用（" + (e.reason || "错误") + "），已自动切换为 " + (PROVIDERS[np] ? PROVIDERS[np].name : np);
+          } else {
+            notice = "⚠️ " + modelLabel(model) + " 不可用（" + (e.reason || "错误") + "），可稍后重试或点右上角 ⚙️ 更换服务商";
+          }
         }
       }
     }
     throw lastErr;
   }
 
-  /** 非流式 + 自动降级（识图等多模态场景） */
+  /** ★ v53.33 非流式 + 多厂家强模型梯队接力（识图等多模态场景）：
+      当前厂家内按模型梯队降级 → 整家不可用换下一家（智谱内置 Key 兜底） */
   async function callKiloPlain(messages, opts) {
     opts = opts || {};
     /* ★ v53.10 当日总结：AI 助手调用 + 功能分类 */
     try { if (window.dsBumpAI) window.dsBumpAI(opts.task || "text"); } catch (e) {}
     var task = opts.task || "text";
     var primary = opts.model || pickModel(task);
-    var chain = buildChain(primary, task === "photo");
     var notice = "";
     var lastErr = null;
-    // ★ v50.1：先探活——网关不可达立即报错，不再逐个模型盲等 90s
+    var _curPk2 = aiProviderKey();
+    var _provs2 = relayProviderChain();
     if (!opts.skipGwProbe) {
       var gwAlive2 = await new Promise(function (res) { gwProbe(res); });
-      if (!gwAlive2) throw gwUnreachableErr();
+      if (!gwAlive2) {
+        if (_provs2.length <= 1) throw gwUnreachableErr();
+        notice = "⚠️ 主通道不可达（" + (gwLastErr || "网络错误") + "），已自动改走备用通道（智谱内置 Key）";
+        _provs2 = _provs2.filter(function (p) { return p !== _curPk2; });
+        if (!_provs2.length) throw gwUnreachableErr();
+      }
     }
-    for (var i = 0; i < chain.length; i++) {
+    for (var pi2 = 0; pi2 < _provs2.length; pi2++) {
+      var pk2 = _provs2[pi2];
+      var pkey2 = relayProviderKey(pk2);
+      if (!pkey2) continue;
+      var chain = relayModelChain(pk2, task, pi2 === 0 ? primary : null);
+      for (var i = 0; i < chain.length; i++) {
       var model = chain[i];
       try {
         // ★ v47.2：90 秒硬超时（AbortController），杜绝网关停摆时永久等待
         var plainCtrl = new AbortController();
         var plainTimer = setTimeout(function(){ try { plainCtrl.abort(); } catch(e){} }, 90000);
-        var res = await fetch(proxyUrl(), {
+        var res = await aiFetch(relayProviderUrl(pk2), {
           method: "POST",
-          headers: authHeaders(),
+          headers: relayHeaders(pk2, pkey2),
           body: JSON.stringify({
             model: model, messages: messages,
             temperature: opts.temperature != null ? opts.temperature : 0.7,
@@ -66269,7 +66521,7 @@ window.VOCAB = {
         /* ★ v53.4：供应商要求先勾选模型授权（agree）/ 5016 → 给出可操作指引 */
         if (/prompt\s*['"]?agree|\b5016\b/i.test(String(e.message || "") + " " + String(e.reason || ""))) {
           e.reason = "模型需授权";
-          e.message = "视觉模型不可用：供应商要求先授权（agree），应用无法代签。请点右上角 ⚙️ 选择「智谱 GLM」（glm-4v-flash 免费支持识图）或「硅基流动 Qwen2.5-VL」，填入 Key 保存后重试。";
+          e.message = "视觉模型不可用：供应商要求先授权（agree），应用无法代签。请点右上角 ⚙️ 选择「AMD Token Factory」或「魔搭 ModelScope」（免费视觉模型），填入 Key 保存后重试。";
         }
         // 归一化网络层错误（fetch 抛原生 TypeError 时没有 reason）
         if (!e.reason) {
@@ -66277,8 +66529,11 @@ window.VOCAB = {
           try { e.message = "AI 网关连不上（当前地址：" + proxyUrl() + "）。请检查手机网络；若从未部署过后端服务，请按《asr-worker部署说明.md》部署 Cloudflare Worker（含 /chat 与 /asr），然后点右上角 ⚙️ 把网关地址改成你的 Worker 地址"; } catch (e2) {}
         }
         var next = chain[i + 1];
+        var np2 = _provs2[pi2 + 1];
         if (next) notice = "⚠️ " + modelLabel(model) + " 不可用（" + (e.reason || "错误") + "），已自动切换为 " + modelLabel(next);
-        else notice = "⚠️ " + modelLabel(model) + " 不可用（" + (e.reason || "错误") + "），可稍后重试；若从未部署过后端：点右上角 ⚙️ 配置 AI 网关（Worker 部署包装开即用）";
+        else if (np2) notice = "⚠️ " + (PROVIDERS[pk2] ? PROVIDERS[pk2].name : pk2) + " 整体不可用（" + (e.reason || "错误") + "），已自动切换为 " + (PROVIDERS[np2] ? PROVIDERS[np2].name : np2);
+        else notice = "⚠️ " + modelLabel(model) + " 不可用（" + (e.reason || "错误") + "），可稍后重试或点右上角 ⚙️ 更换服务商";
+      }
       }
     }
     throw lastErr;
@@ -66891,9 +67146,10 @@ window.VOCAB = {
       box.innerHTML =
         '<div style="font-size:17px;font-weight:800;margin-bottom:4px;">⚙️ AI 配置</div>' +
         '<div style="font-size:12px;color:#64748b;line-height:1.6;margin-bottom:10px;">' +
-        '默认网关是静态托管、<b>没有后端</b>（实测全部 403），所以 AI 一直连不上——这不是你的网络问题。' +
-        '下面四家都是 OpenAI 兼容接口、<b>国内直连</b>，选一家 → 填 Key → 点「保存并测试」，看到 ✅ 就能用了。' +
-        '<b>推荐先试「智谱 GLM」：glm-4-flash 永久免费、无 token 上限。</b></div>' +
+        '选一家服务商 → 填 Key → 点「保存并测试」，看到 ✅ 就能用了。<b>所有预设全部是免费模型</b>，按「文本 / 视觉」两部分梯队接力。' +
+        '<br>🧠 <b>文本模型梯队（解题/对话/批改）</b>：AMD Qwen4-35B（快）→ AMD DeepSeek-V4（强）→ 魔搭 Qwen3.8-Flash-Next → 智谱 glm-4-flash；' +
+        '<br>📷 <b>视觉模型梯队（拍照识图）</b>：AMD DeepSeek-V4.1 → 魔搭 Intern-S2 → 智谱 glm-4v-flash。' +
+        '填过 Key 的厂家会自动加入接力；<b>智谱 Key 已内置、接口直连全网络可用，永远兜底</b>。</div>' +
         '<div style="font-size:12px;font-weight:700;color:#334155;margin-bottom:4px;">① 选服务商</div>' +
         '<select id="gwProvider" style="width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:13px;margin-bottom:6px;background:#fff;">' +
           provOpts +
@@ -66904,8 +67160,11 @@ window.VOCAB = {
         '<div id="gwKeyUrl" style="font-size:11.5px;color:#64748b;margin-bottom:10px;"></div>' +
         '<div style="font-size:12px;font-weight:700;color:#334155;margin-bottom:4px;">③ 接口地址（选服务商后自动填，一般不用改）</div>' +
         '<input id="gwUrlInput" type="text" placeholder="https://..." style="width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:13px;margin-bottom:6px;">' +
-        '<div style="font-size:12px;font-weight:700;color:#334155;margin-bottom:4px;">④ 模型名（自动填，可改）</div>' +
-        '<input id="gwModelInput" type="text" placeholder="自动填入" style="width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:13px;margin-bottom:8px;">' +
+        '<div style="font-size:12px;font-weight:700;color:#334155;margin-bottom:4px;">④ 文本模型（解题/对话/批改 · 免费模型，自动填，可改）</div>' +
+        '<input id="gwModelInput" type="text" placeholder="自动填入" style="width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:13px;margin-bottom:6px;">' +
+        '<div style="font-size:12px;font-weight:700;color:#334155;margin-bottom:4px;">⑤ 视觉模型（拍照识词/识图 · 免费模型，自动填，可改）</div>' +
+        '<input id="gwVisModelInput" type="text" placeholder="自动填入" style="width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:13px;margin-bottom:8px;">' +
+        '<div style="font-size:11px;color:#64748b;margin-bottom:10px;line-height:1.5;">💡 两栏都是各家的「免费首选模型」，失败时自动换梯队下一档 / 下一家（文本与视觉两条梯队独立接力）。此处手改只影响该家的首选。</div>' +
         '<div id="gwStatus" style="font-size:12px;color:#64748b;margin-bottom:10px;line-height:1.5;"></div>';
       var row = document.createElement("div");
       row.style.cssText = "display:flex;gap:8px;flex-wrap:wrap;";
@@ -66924,6 +67183,7 @@ window.VOCAB = {
       }
       var urlInp = box.querySelector("#gwUrlInput"), tokInp = box.querySelector("#gwTokenInput");
       var provSel = box.querySelector("#gwProvider"), modelInp = box.querySelector("#gwModelInput");
+      var visInp = box.querySelector("#gwVisModelInput");
       var provTip = box.querySelector("#gwProvTip"), keyUrlBox = box.querySelector("#gwKeyUrl");
 
       function applyProvider(pk, keepUrl) {
@@ -66937,19 +67197,23 @@ window.VOCAB = {
         if (!keepUrl) {
           if (urlInp) urlInp.value = P.url || "";
           if (modelInp) modelInp.value = P.text || "";
+          if (visInp) visInp.value = P.vision || "";
         }
       }
-      /* 初始回填 */
+      /* 初始回填（★ v53.34：Key 优先读该家独立槽位 ai_token_<厂家>） */
       try {
         var pk0 = aiProviderKey();
         if (provSel && pk0) provSel.value = pk0;
         applyProvider(pk0 || "custom", true);
         if (urlInp) urlInp.value = localStorage.getItem("ai_proxy") || (pk0 ? PROVIDERS[pk0].url : DEFAULT_PROXY);
         if (modelInp) modelInp.value = localStorage.getItem("ai_model") || (pk0 ? PROVIDERS[pk0].text : "");
-        if (tokInp) tokInp.value = (pk0 && localStorage.getItem("ai_token")) ? localStorage.getItem("ai_token") : "";
+        if (visInp) visInp.value = localStorage.getItem("ai_model_vis") || (pk0 ? (PROVIDERS[pk0].vision || "") : "");
+        if (tokInp) tokInp.value = (pk0 && (localStorage.getItem("ai_token_" + pk0) || localStorage.getItem("ai_token"))) || "";
       } catch (e0) {}
       if (provSel) provSel.onchange = function () {
         applyProvider(provSel.value, false);
+        /* ★ v53.34：切厂家自动回填该家已保存的 Key（槽位互不覆盖） */
+        try { if (tokInp) tokInp.value = localStorage.getItem("ai_token_" + provSel.value) || ""; } catch (eS) {}
         gwStatus("已切换服务商，填好 Key 后点「保存并测试」。", "#64748b");
       };
 
@@ -66958,6 +67222,7 @@ window.VOCAB = {
         var v = (urlInp && urlInp.value || "").trim();
         var tok = (tokInp && tokInp.value || "").trim();
         var mdl = (modelInp && modelInp.value || "").trim();
+        var visMdl = (visInp && visInp.value || "").trim();
         if (!v) { gwStatus("⚠️ 请先填写接口地址", "#dc2626"); return; }
         if (!/^https?:\/\//i.test(v)) { gwStatus("⚠️ 地址要以 http:// 或 https:// 开头", "#dc2626"); return; }
         if (!tok) { gwStatus("⚠️ 请填写 API Key（没有 Key 就用不了 AI）", "#dc2626"); return; }
@@ -66966,7 +67231,10 @@ window.VOCAB = {
           localStorage.setItem("ai_provider", pk);
           localStorage.setItem("ai_proxy", v);
           localStorage.setItem("ai_token", tok);
+          /* ★ v53.34：Key 同时写入该家独立槽位，接力链据此自动纳入该家 */
+          try { localStorage.setItem("ai_token_" + pk, tok); } catch (eK) {}
           localStorage.setItem("ai_model", mdl);
+          try { if (visMdl) localStorage.setItem("ai_model_vis", visMdl); else localStorage.removeItem("ai_model_vis"); } catch (eV) {}
           localStorage.removeItem("gw_probe_v1");
         } catch (e1) {}
         refreshGwLabel();
@@ -66975,7 +67243,7 @@ window.VOCAB = {
         var ctrl = new AbortController();
         var timer = setTimeout(function () { try { ctrl.abort(); } catch (e2) {} }, 20000);
         var hdr = { "Content-Type": "application/json", "Authorization": "Bearer " + tok, "x-proxy-token": tok };
-        fetch(v, {
+        aiFetch(v, {
           method: "POST",
           headers: hdr,
           body: JSON.stringify({ model: mdl, messages: [{ role: "user", content: "hi" }], max_tokens: 16, stream: false }),
@@ -67015,7 +67283,11 @@ window.VOCAB = {
       bDef.onclick = function () {
         try {
           localStorage.removeItem("ai_provider"); localStorage.removeItem("ai_proxy");
-          localStorage.removeItem("ai_token"); localStorage.removeItem("ai_model"); localStorage.removeItem("gw_probe_v1");
+          localStorage.removeItem("ai_token"); localStorage.removeItem("ai_model"); localStorage.removeItem("ai_model_vis"); localStorage.removeItem("gw_probe_v1");
+          /* ★ v53.34：一并清空各厂家 Key 独立槽位 */
+          ["amd", "modelscope", "siliconflow", "dashscope", "zhipu", "custom"].forEach(function (pk) {
+            localStorage.removeItem("ai_token_" + pk);
+          });
         } catch (e4) {}
         if (provSel) provSel.value = "custom";
         applyProvider("custom", false);
