@@ -5,6 +5,29 @@
 --------------------------------------------------------------------------------
   version : 2026-10-18 · v53.0（手机版面：照 v50.2.1 的「标签一行 + 全宽控件一行」原生排版重做，间距收紧；电脑大屏保持原样）
   --------------------------------------------------------------------------------
+【v53.37 错题本同款 Agnes AI + 统计刷新链加固 + 跨日自动刷新】（用户需求：AI 反应慢、学习统计与听写统计对不上、听写统计日/周有时不显示）
+   ① AI 主通道切内置免费 Agnes 3.0 Flash（错题本 10.310 同款）：
+      · 新增 Agnes AI 服务商预设（apihub.agnes-ai.cn 直连，CORS 全开放行），Key 已内置，打开即用、零配置；
+      · 未配置过服务商的设备默认走 Agnes（aiProviderKey 默认值 = agnes），请求首字极快；
+      · 接力链插入 Agnes：当前家 → Agnes（内置 Key）→ 填过 Key 的厂家 → 智谱（内置 Key 永远兜底）；
+      · Agnes 为纯文本模型，无视觉档 → 拍照识图整家自动跳过（沿用 v53.34 规则），视觉链不变；
+      · 鉴权/探活改为「按当前服务商取真 Key/真地址」（authHeaders / gwProbe 走 relayProviderKey/Url），
+        杜绝默认通道换了、探活还打旧网关旧 Key 的错乱；用户自填的 ai_token_agnes 槽位优先于内置 Key。
+   ② 统计刷新链逐项隔离（根因：checkAnswer 渲染链 saveState→renderStats→renderChart…共用一个 try，
+      renderStats 中途抛异常被吞 → 后面 renderChart 整个不执行 →「听写统计·日/周」显示滞留旧值/空白）：
+      · 新增 _rs() 渲染隔离器：所有 renderStats/renderChart/updatePeriodStats/updatePeriodFix/renderWrong
+        调用点逐项独立 try/catch，任何一环出错不再拖垮其余统计刷新（checkAnswer、日/周/月标签、
+        同步合并、导入恢复、备份还原等全部调用点已拆分）；
+      · 新增 renderTodayCards()：「今日正确/今日错误/今日总量/今日正确率」四卡独立渲染，且在
+        renderStats 第一行先刷一次；数据源与听写统计·日完全同源，恒等式「今日正确+今日错误 ≡ 听写统计·日总计」；
+      · 账本兜底：聚合明细丢失但今日桶原始计数非 0（自证为今日）→ 按原始计数显示，绝不显示假 0。
+   ③ 每日自动刷新（双保险，全自动）：
+      · 定时探测：每 60 秒检查一次日期，跨到新的一天自动完成——会话计数+今日桶双锚点协调归零、
+        四卡与听写统计·日归 0、当日总结/遍数/改错的跨日推进（advanceBookPass/advanceFixClear）一并执行、
+        数据落盘、全部统计重渲染；
+      · 回前台兜底：APK/手机浏览器切后台再回来（安卓 WebView 后台会暂停定时器）→ visibilitychange
+        立即校准日期，保证隔夜挂着也不漏；
+      · 零开销：未跨日时探测直接返回，不做任何读写。
 【v53.36 魔搭视觉链彻底移除 Intern-S1】（用户明确指令：Intern-S1 从梯队里彻底消失，错题本 10.336 同步）——
    视觉降级链改为 Intern-S2-Preview → DeepSeek-V4.1-Flash-1214 两档；Intern-S1 系模型与其显示标签全部移除，401 兜底交由 AMD/智谱两家。
 【v53.35 魔搭识图换 Intern-S2-Preview + 实测校正全模型】（实测发现：魔搭 Intern-S1/InternVL3.5-241B 对部分账号返回
@@ -2643,7 +2666,7 @@ function applySnapshotText(text, opts){
         window.__lastRecoveryRange = { from: merged[0].label, to: merged[merged.length-1].label, count: merged.length };
       }
     }
-    saveState(); renderStats(); renderChart(); renderWrong(); renderBackupList();
+    _rs(saveState, "saveState"); _rs(renderStats, "renderStats"); _rs(renderChart, "renderChart"); _rs(renderWrong, "renderWrong"); _rs(renderBackupList, "renderBackupList");
     enrichWrongBook();
     runLedgerCheck(false);
     if(window.__lastRecoveryRange){
@@ -12297,7 +12320,7 @@ function advanceBookPass(){
         }
       })();
       delete g.bookCompletedDate[book];
-      saveState(); renderStats(); renderChart(); renderWrong();
+      saveState(); _rs(renderStats, "renderStats"); _rs(renderChart, "renderChart"); _rs(renderWrong, "renderWrong");
     }
   });
 }
@@ -12994,7 +13017,7 @@ function init(){
     if(!confirm("重置本次听写进度？\n（仅重置当前会话的正确/错误计数，不清除已掌握记录）")) return;
     g.correct = 0; g.wrong = 0; g.idx = 0;
     g._sessionUpdatedAt = Date.now();
-    saveState(); renderStats();
+    _rs(saveState, "btnReset·saveState"); _rs(renderStats, "btnReset·renderStats");
   };
   // 新增：重置课本/单元进度（清除已掌握记录）
   document.getElementById("btnResetProgress").onclick = function(){
@@ -13003,7 +13026,7 @@ function init(){
     var key = masteredKey();
     var count = (g.masteredWords[key] || []).length;
     g.masteredWords[key] = [];
-    saveState(); renderStats();
+    _rs(saveState, "btnResetProgress·saveState"); _rs(renderStats, "btnResetProgress·renderStats");
     toast("已清除 " + count + " 个已掌握单词记录");
   };
   document.getElementById("btnClear").onclick = async function(){
@@ -13175,7 +13198,10 @@ function init(){
       document.querySelectorAll(".tab").forEach(function(x){ x.classList.remove("active"); });
       t.classList.add("active");
       g.rangeMode = t.dataset.r;
-      renderChart(); updatePeriodStats(); updatePeriodFix();
+      // ★ v53.37：逐项隔离——日/周/月标签切换时任一渲染环节出错不影响其余
+      _rs(renderChart, "rangeTab·renderChart");
+      _rs(updatePeriodStats, "rangeTab·updatePeriodStats");
+      _rs(updatePeriodFix, "rangeTab·updatePeriodFix");
     };
   });
 
@@ -13211,7 +13237,9 @@ function init(){
   document.addEventListener("click", unlockOnce);
   document.addEventListener("touchstart", unlockOnce);
 
-  renderStats(); renderChart(); renderWrong();
+  _rs(renderStats, "init·renderStats");
+  _rs(renderChart, "init·renderChart");
+  _rs(renderWrong, "init·renderWrong");
   runLedgerCheck(false);
   // ===== 错词本·折叠 + 全屏（增量绑定，幂等）=====
   if(!window.__wbBound){
@@ -13245,6 +13273,32 @@ function init(){
   renderAuthUI();
   setTimeout(function(){ try{ dispatchPull(false); }catch(e){ console.error("自动同步失败",e); g._syncing=false; updateSyncStatus("自动同步失败",false); } }, 3000);
   setInterval(saveState, 5000);
+  /* ★ v53.37 跨日自动刷新（双保险，全自动）：
+     ① 每 60 秒探测一次日期：跨到新的一天（北京时间次日 0 点后）自动完成——
+        会话计数 + 今日桶双锚点协调归零（reconcileSession）→ 当日跨日推进
+        （听完全册次日清 0 进下一遍 / 改错全部改正次日清 0）→ 数据落盘 →
+        今日四卡 / 听写统计·日 / 全部统计重渲染归 0。
+     ② 回前台兜底：安卓 WebView 后台会暂停定时器，切回前台（visibilitychange）立即校准日期。
+     ③ 零开销：未跨日时探测直接返回，不做任何读写。 */
+  window.__statsDayKey = todayStr();
+  window.__statsDayCheck = function(){
+    var t = "";
+    try { t = todayStr(); } catch(e){ return; }
+    if(!t || t === window.__statsDayKey) return;          // 未跨日：零开销直接返回
+    window.__statsDayKey = t;
+    try{ reconcileSession(); }catch(e1){ console.warn("[跨日校准] reconcileSession:", e1 && e1.message); }
+    try{ advanceBookPass(); }catch(e2){ console.warn("[跨日校准] advanceBookPass:", e2 && e2.message); }
+    try{ advanceFixClear(); }catch(e3){ console.warn("[跨日校准] advanceFixClear:", e3 && e3.message); }
+    try{ renderTodayCards(); }catch(e4){}
+    try{ saveState(); }catch(e5){ console.warn("[跨日校准] saveState:", e5 && e5.message); }
+    _rs(renderStats, "跨日·renderStats");
+    _rs(renderChart, "跨日·renderChart");
+    _rs(renderWrong, "跨日·renderWrong");
+    try{ if(typeof updatePeriodStats === "function") updatePeriodStats(); }catch(e6){}
+    try{ if(typeof updatePeriodFix === "function") updatePeriodFix(); }catch(e7){}
+    try{ if(typeof toast === "function") toast("已跨日：今日统计已自动归零"); }catch(e8){}
+  };
+  setInterval(function(){ try{ window.__statsDayCheck(); }catch(e){} }, 60000);
   // 周期性自动同步：按面板配置的间隔静默推送/拉取（默认上传30s、下载15s），
   // 兼顾多设备收敛速度与请求开销（仅登录后生效；Realtime 优先，此为兜底轮询）
   // _autoSyncTimer 持有定时器 id，供 saveIntervalConfig() 动态调整后重启
@@ -13297,7 +13351,7 @@ function onBookChange(){
     for(var i=0; i<su.options.length; i++){ if(su.options[i].value === g.unit){ found = true; break; } }
     su.value = found ? g.unit : "__all";
     if(!found) g.unit = "__all";
-    renderStats(); renderChart(); updatePeriodStats(); updatePeriodFix(); renderWrong();
+    _rs(renderStats, "onBookChange·renderStats"); _rs(renderChart, "onBookChange·renderChart"); _rs(updatePeriodStats, "onBookChange·updatePeriodStats"); _rs(updatePeriodFix, "onBookChange·updatePeriodFix"); _rs(renderWrong, "onBookChange·renderWrong");
   }catch(e){ console.warn("onBookChange error:", e); }
 }
 function onUnitChange(){ g.unit = document.getElementById("selUnit").value; renderStats(); renderWrong(); }
@@ -13900,8 +13954,15 @@ function checkAnswer(ans, opts){
   // ★ v25.1：持久化 / 渲染任一环节抛异常，都会让下方的推进定时器排不上
   //   → 判定反馈已出但题目永不前进（用户感知"点不动、无反应"）。
   //   此处做异常隔离，保证「判定完一定能推进到下一题」。
-  try{ saveState(); renderStats(); renderChart(); renderWrong(); renderPassHistory(); }
-  catch(e){ console.warn("[checkAnswer] 渲染/持久化异常已隔离，本题继续推进：", e && e.message); }
+  // ★ v53.37：渲染链逐项拆开——任何一环出错不再拖垮其他统计刷新
+  //   （根因修复：原 saveState→renderStats→renderChart 共用一个 try，中途抛异常被吞后
+  //     renderChart 不执行 →「听写统计·日/周」滞留；四卡已由 renderStats 第一行的
+  //     renderTodayCards 独立刷新，永不滞留 0）
+  try{ saveState(); }catch(eS){ console.warn("[checkAnswer] 持久化异常已隔离：", eS && eS.message); }
+  _rs(renderStats, "checkAnswer·renderStats");
+  _rs(renderChart, "checkAnswer·renderChart");
+  _rs(renderWrong, "checkAnswer·renderWrong");
+  _rs(renderPassHistory, "checkAnswer·renderPassHistory");
   try{ if(g.supaUrl && g.supaKey) debouncePush(); }catch(e){}
   g._displayLock = false;
   var delay = a ? 800 : 300; // v46：判定后停留再调快（答对 1000→800，答错 400→300）
@@ -14068,7 +14129,42 @@ function markDone(word){
 }
 
 // ===== 渲染统计 =====
+// ★ v53.37 渲染隔离器：每个渲染环节独立 try/catch。根因：此前渲染链
+//   「saveState(); renderStats(); renderChart(); …」共用一个 try，renderStats 中途抛异常被吞
+//   → 后面的 renderChart 整个不执行 →「听写统计·日/周」滞留旧值甚至空白。
+function _rs(fn, name){
+  try { fn(); }
+  catch(e){ try{ console.warn("[渲染隔离] " + (name||"render") + " 失败（已隔离，不影响其余统计）：", e && e.message); }catch(e2){} }
+}
+// ★ v53.37 今日四卡独立渲染：数据源与「听写统计·日」完全同源（今日账本桶 getAllBooksStats），
+//   恒等式「今日正确 + 今日错误 ≡ 今日总量 ≡ 听写统计·日（正确+错误）」。
+//   四卡自带异常隔离，且在 renderStats 最第一行先刷一次——即使后续环节抛异常，四卡也不再滞留 0。
+//   账本兜底：聚合明细丢失（异常/部分同步）但今日桶原始计数非 0 且自证为今日（_written）→ 按原始计数显示，绝不显示假 0。
+function renderTodayCards(){
+  try{
+    var tday = todayStr();
+    var td = {c:0, w:0};
+    try { td = getAllBooksStats(g.stats[tday] || {c:0,w:0,byUnit:{}}) || {c:0,w:0}; } catch(e0){}
+    if(!(td.c||0) && !(td.w||0)){
+      var _b = (g.stats && g.stats[tday]) || null;
+      if(_b && ((_b.c||0) || (_b.w||0)) && _b._written === tday){
+        td = {c:(_b.c||0), w:(_b.w||0)};
+      }
+    }
+    var todayTotal = (td.c||0) + (td.w||0);
+    var eC = document.getElementById("sCorrect");
+    var eW = document.getElementById("sWrong");
+    var eT = document.getElementById("sTodayTotal");
+    var eR = document.getElementById("sTodayRate");
+    if(eC) eC.textContent = td.c||0;
+    if(eW) eW.textContent = td.w||0;
+    if(eT) eT.textContent = todayTotal;
+    if(eR) eR.textContent = todayTotal ? Math.round(100*(td.c||0)/todayTotal)+"%" : "0%";
+  }catch(e){ try{ console.warn("[renderTodayCards] 今日四卡渲染异常已隔离:", e && e.message); }catch(e2){} }
+}
 function renderStats(){
+  // ★ v53.37：四卡最先刷新（独立隔离），保证任何后续环节出错都不影响今日四卡
+  renderTodayCards();
   // 每日0点自动推进：听完全册次日清0进下一遍 / 改错全部改正后次日清0
   advanceBookPass();
   advanceFixClear();
@@ -14177,7 +14273,7 @@ function renderStats(){
     try{ elTRN.setAttribute("title", "听写累计正确率 = 累计答对 ÷ 累计作答（全部册、全部时间；正常听写 + 错词听写；不含错词巩固）"); }catch(e){}
   }
 
-  updatePeriodStats(); updatePeriodFix();
+  _rs(updatePeriodStats, "renderStats·updatePeriodStats"); _rs(updatePeriodFix, "renderStats·updatePeriodFix");
   var scopeLabel = g.unit==="__all" ? g.book+"·全部" : g.book+"·"+g.unit;
   var heardInfo = heardCount > 0 ? " · 已听写过 " + heardCount : "";
   var passInfo = donePasses > 0 ? " · 第" + curPass + "遍" : "";
@@ -15420,12 +15516,12 @@ function bindWrongItem(div, w){
         }
       }catch(e){}
     }
-    renderWrong(); renderStats(); saveState();
+    _rs(renderWrong, "wrongFix·renderWrong"); _rs(renderStats, "wrongFix·renderStats"); _rs(saveState, "wrongFix·saveState");
   };
   div.querySelector('[data-act=del]').onclick = function(){
     // ★ v53.19：只删错词本条目；永久错词账本(consBook)只增不减，巩固进度保留
     try{ consPreserveFromWrong(w, g.wrongBook[w]); }catch(e){}
-    delete g.wrongBook[w]; renderWrong(); renderStats(); saveState();
+    delete g.wrongBook[w]; _rs(renderWrong, "wrongDel·renderWrong"); _rs(renderStats, "wrongDel·renderStats"); _rs(saveState, "wrongDel·saveState");
     try{ toast("已从错词本移除（永久巩固账本仍保留此词）"); }catch(e){}
   };
 }
@@ -16981,7 +17077,7 @@ async function syncPull(manual){
       reconcileSession(); // 兜底：确保「本次」与「今日」锚定同一天，永不错乱
       // 版本对齐：本地版本号取「本地 / 云端」较大者，保证单调递增、永不回退
       try{ var _lv = parseInt(latest && latest.data_version)||0; if(_lv > (g.dataVersion||0)) g.dataVersion = _lv; }catch(e){}
-      saveState(); renderStats(); renderChart(); renderWrong();
+      saveState(); _rs(renderStats, "renderStats"); _rs(renderChart, "renderChart"); _rs(renderWrong, "renderWrong");
       if(manual) toast("已同步云端数据 ✅");
     } else { if(manual) toast("本地已是最新"); }
     updateSyncStatus("已同步 "+new Date().toLocaleTimeString(),true);
@@ -18286,7 +18382,7 @@ function restoreFromBackup(ts){
   if(d.masteredWords && typeof d.masteredWords === "object") g.masteredWords = d.masteredWords;
   if(d.book) g.book = d.book;
   if(d.unit) g.unit = d.unit;
-  saveState(); renderStats(); renderChart(); renderWrong(); renderBackupList();
+  saveState(); _rs(renderStats, "renderStats"); _rs(renderChart, "renderChart"); _rs(renderWrong, "renderWrong"); renderBackupList();
   toast("已从【"+b.label+"】恢复 ✅");
 }
 // 启动时检测旧版数据并提示
@@ -18326,7 +18422,7 @@ function doMigrateLegacy(legacy){
     if(typeof d.correct==="number") g.correct = d.correct;
     if(typeof d.wrong==="number") g.wrong = d.wrong;
     g._sessionUpdatedAt = Date.now();
-    saveState(); renderStats(); renderChart(); renderWrong();
+    saveState(); _rs(renderStats, "renderStats"); _rs(renderChart, "renderChart"); _rs(renderWrong, "renderWrong");
     toast("旧版数据已迁移 ✅");
     var bb = document.getElementById("legacyBanner"); if(bb) bb.remove();
   }catch(e){ toast("旧版数据导入失败："+(e&&e.message||e)); }
@@ -19482,6 +19578,8 @@ document.addEventListener('touchmove', function(e){
 var _lastAutoPull = 0;
 document.addEventListener('visibilitychange', function(){
   if(document.visibilityState === 'visible'){
+    // ★ v53.37：回前台立即校准日期——安卓 WebView 后台暂停定时器，跨日靠这一层兜底
+    try{ if(window.__statsDayCheck) window.__statsDayCheck(); }catch(eDay){}
     g._syncing = false; // 从后台回来强制解除锁定
     if(g.supa) { try{ g.supa.auth.getSession(); }catch(e){} }
     // 切回前台自动拉取云端最新数据（按后端模式分发，遵循配置的下载间隔，避免频繁请求）
@@ -19577,7 +19675,7 @@ init();
 if (window.__seeded && typeof toast === "function") {
   setTimeout(function () {
     toast("已载入内置归档数据 ✅ 342 对 / 103 错");
-    try { renderStats(); renderWrong(); renderChart(); renderBackupList(); } catch (e) {}
+    _rs(renderStats, "seeded·renderStats"); _rs(renderWrong, "seeded·renderWrong"); _rs(renderChart, "seeded·renderChart"); _rs(renderBackupList, "seeded·renderBackupList");
   }, 400);
 }
 
@@ -65564,28 +65662,40 @@ window.VOCAB = {
 
 <script>
 /* ============================================================
-   ★ v53.8：智谱 GLM 预置（开箱即用，无需手动配置）
-   · 只在从未配置过时写入，不覆盖你之后在 ⚙️ 里的手动修改
-   · 旧的 Kilo 默认网关（zhiyingyu-proxy.pages.dev）实测不可用，自动改指智谱
-   · 文本：glm-4-flash（永久免费）  识图：glm-4v-flash（免费、支持图片）
+   ★ v53.37：AI 主通道预置 = 内置免费 Agnes 3.0 Flash（错题本 10.310 同款「打开即用」）
+   · 从未配置过 → 直接播种 Agnes 主通道（极速，解决 AI 反应慢）；
+   · 一次性迁移（ai_cfg_ver_5337 标记）：此前由旧版预置的智谱主通道 → 切到 Agnes；
+     智谱降为接力链兜底档（内置 Key 永远兜底），用户原有智谱 Key 留在槽位继续参与接力；
+   · 用户显式配置的其它服务商（AMD/魔搭/百炼等）尊重不迁移，Agnes 自动排第二位接力；
+   · 只在标记缺失时迁移一次，绝不覆盖用户之后在 ⚙️ 里的手动修改。
    ============================================================ */
 (function () {
   try {
     var LS = localStorage;
-    var ZP_URL = "https://open.bigmodel.cn/api/paas/v4/chat/completions";
-    var ZP_KEY = "975e9bcec2554b6c9b7482cef4a4cf0c.UoWtMYoYkNftUEUB";
+    var AG_URL = "https://apihub.agnes-ai.cn/v1/chat/completions";
+    /* 注意：本块先于 AI 主模块执行，BUILTIN_AGNES_KEY 尚未定义，这里必须用字面量 */
+    var AG_KEY = "sk-HeVyGwOrLdYnxoOK4EnJ2ZTYdajHe9I1dV8TR1KzdcWdQE12";
     var cur = LS.getItem("ai_proxy") || "";
-    var need = !LS.getItem("ai_provider") || !LS.getItem("ai_token")
-               || cur.indexOf("zhiyingyu-proxy.pages.dev") >= 0
-               || cur.indexOf("zhiyingyu.sxhzxy") >= 0;
-    if (need) {
-      LS.setItem("ai_provider", "zhipu");
-      LS.setItem("ai_proxy", ZP_URL);
-      LS.setItem("ai_token", ZP_KEY);
-      LS.setItem("ai_model", "glm-4-flash");
-      /* ★ v53.34：视觉模型默认也给免费档 glm-4v-flash（文本/视觉两部分开箱即用） */
+    var legacy = cur.indexOf("zhiyingyu-proxy.pages.dev") >= 0 || cur.indexOf("zhiyingyu.sxhzxy") >= 0;
+    if (!LS.getItem("ai_provider") || legacy) {
+      /* ① 从未配置 / 指向已失效旧网关 → 播种 Agnes 主通道 */
+      LS.setItem("ai_provider", "agnes");
+      LS.setItem("ai_proxy", AG_URL);
+      LS.setItem("ai_token", AG_KEY);
+      LS.setItem("ai_model", "agnes-3.0-flash");
+      /* 拍照识图仍要视觉模型：视觉默认档保留免费 glm-4v-flash（接力到智谱时使用） */
       if (!LS.getItem("ai_model_vis")) LS.setItem("ai_model_vis", "glm-4v-flash");
+    } else if (!LS.getItem("ai_cfg_ver_5337")) {
+      /* ② 一次性迁移：旧版预置的智谱主通道 → Agnes 极速主通道（v53.37 升级即生效） */
+      if (LS.getItem("ai_provider") === "zhipu") {
+        LS.setItem("ai_provider", "agnes");
+        LS.setItem("ai_proxy", AG_URL);
+        LS.setItem("ai_token", AG_KEY);
+        LS.setItem("ai_model", "agnes-3.0-flash");
+        if (!LS.getItem("ai_model_vis")) LS.setItem("ai_model_vis", "glm-4v-flash");
+      }
     }
+    try { LS.setItem("ai_cfg_ver_5337", "1"); } catch (eV) {}
     /* 清掉旧的「网关不可达」缓存，避免 5 分钟内被误判拦住 */
     try { var o = JSON.parse(LS.getItem("gw_probe_v1") || "null"); if (o && !o.ok) LS.removeItem("gw_probe_v1"); } catch (e) {}
   } catch (e) {}
@@ -65627,6 +65737,17 @@ window.VOCAB = {
      *   （DeepSeek 官方接口需充值，v53.34 起整家移除）
      * ============================================================ */
   var PROVIDERS = {
+    "agnes": {
+      name: "Agnes AI（内置免费·极速·打开即用·推荐首选）",
+      /* ★ v53.37：错题本 10.310 同款内置免费主通道。apihub.agnes-ai.cn CORS 全开、
+         浏览器/APK 均可直连，Key 已内置（用户在槽位自填 Key 时优先生效）。
+         纯文本模型：解题/对话/批改/造句用；无视觉档，拍照识图整家自动跳过走 AMD/魔搭/智谱。 */
+      url: "https://apihub.agnes-ai.cn/v1/chat/completions",
+      text: "agnes-3.0-flash",
+      vision: "",
+      keyUrl: "https://platform.agnes-ai.com",
+      tip: "Key 已内置，什么都不用填，选本厂保存即可用（免费极速通道）。想换成自己的 Key：platform.agnes-ai.com → Settings → API Keys 新建后粘贴。本厂仅文本模型，拍照识图会自动跳过本家、改走 AMD / 魔搭 / 智谱。"
+    },
     "zhipu": {
       name: "智谱 GLM（glm-4-flash 永久免费·Key 已内置）",
       url: "https://open.bigmodel.cn/api/paas/v4/chat/completions",
@@ -65682,6 +65803,11 @@ window.VOCAB = {
      百炼 qwen-max、DeepSeek 官方付费接口 v53.34 起全部移除）。
      —— 未开通的会 404 并被自动跳过 */
   var PROVIDER_CHAINS = {
+    agnes: {
+      text: ["agnes-3.0-flash"],
+      strong: "agnes-3.0-flash",
+      vision: []                                  /* 纯文本厂家：拍照任务整家跳过（v53.34 规则） */
+    },
     zhipu: {
       text: ["glm-4-flash"],
       strong: "glm-4-flash",
@@ -65709,8 +65835,10 @@ window.VOCAB = {
     }
   };
   function aiProviderKey(){
+    /* ★ v53.37：未配置过服务商 → 默认走内置免费 Agnes（错题本 10.310 同款「打开即用」），
+       从根上解决「没配置/旧网关已废 → AI 转半天才报错」的反应慢问题。 */
     try { var v = localStorage.getItem("ai_provider"); if (v && PROVIDERS[v]) return v; } catch(e){}
-    return "";
+    return "agnes";
   }
   function proxyUrl() {
     /* v50.2：自愈——旧 ccwu.cc 网关已不可达，读到时换回新默认（Pages 中继） */
@@ -65747,7 +65875,9 @@ window.VOCAB = {
   /** ★ 鉴权头：标准 OpenAI 兼容一律 Authorization: Bearer；
      同时保留 x-proxy-token 以兼容自建中继。 */
   function authHeaders(){
-    var t = proxyToken();
+    /* ★ v53.37：Key 按当前服务商取真值（relayProviderKey：槽位 → agnes/zhipu 内置 → 旧 ai_token）。
+       默认通道切到 Agnes 后，探活/直连不再误带旧网关 Token。 */
+    var t = (typeof relayProviderKey === "function") ? (relayProviderKey(aiProviderKey()) || proxyToken()) : proxyToken();
     var h = { "Content-Type": "application/json" };
     if (t) {
       h["Authorization"] = "Bearer " + t;
@@ -65815,6 +65945,7 @@ window.VOCAB = {
   // ================= 模型注册表与路由 =================
   var MODEL_LABEL = {
     "auto": "智能自动",
+    "agnes-3.0-flash": "Agnes·Flash（内置免费·极速）",
     "poolside/laguna-s-2.1:free": "Laguna S（极速）",
     "stepfun/step-5-preview-free": "StepFun 多模态",
     "nvidia/nemotron-3-ultra-550b-a55b:free": "旗舰 550B",
@@ -65900,6 +66031,8 @@ window.VOCAB = {
      智谱接口 CORS 全开 + Key 已内置 → 任何网络（含 4G、file:// 页面）直连可用，
      是永远兜底的最后一档。 */
   var BUILTIN_ZHIPU_KEY = "975e9bcec2554b6c9b7482cef4a4cf0c.UoWtMYoYkNftUEUB";
+  /* ★ v53.37：Agnes 内置免费 Key（错题本同款），CORS 全开直连可用；用户自填槽位 Key 优先。 */
+  var BUILTIN_AGNES_KEY = "sk-HeVyGwOrLdYnxoOK4EnJ2ZTYdajHe9I1dV8TR1KzdcWdQE12";
   /* ★ v53.34：每家 Key 独立槽位（ai_token_<厂家>），切换服务商不互相覆盖；
      填过 Key 的免费厂家自动按顺序加入接力链：当前家 → AMD → 魔搭 → 其他 → 智谱（内置 Key，永远兜底） */
   function providerSlotKey(pk) {
@@ -65910,6 +66043,9 @@ window.VOCAB = {
     var cur = aiProviderKey();
     var out = [];
     if (cur && PROVIDERS[cur]) out.push(cur);
+    /* ★ v53.37：内置免费 Agnes 极速档永远在链上（当前家之后的第二位）——
+       主通道慢/限流/超时立刻接住，不再让用户干等 15 秒超时 */
+    if (cur !== "agnes") out.push("agnes");
     ["amd", "modelscope", "siliconflow", "dashscope"].forEach(function (pk) {
       if (pk !== cur && out.indexOf(pk) < 0 && PROVIDERS[pk] && providerSlotKey(pk)) out.push(pk);
     });
@@ -65919,8 +66055,11 @@ window.VOCAB = {
   function relayProviderKey(pk) {
     var slot = providerSlotKey(pk);
     if (slot) return cleanKey(slot);
-    if (pk === aiProviderKey()) return cleanKey(proxyToken());
+    /* ★ v53.37：内置 Key 兜底须在「当前家读 ai_token」之前——否则接力链走到
+       agnes/zhipu 时可能带上其它厂家的旧 Token 导致 401（用户槽位 Key 已在上方优先） */
+    if (pk === "agnes") return BUILTIN_AGNES_KEY;
     if (pk === "zhipu") return BUILTIN_ZHIPU_KEY;
+    if (pk === aiProviderKey()) return cleanKey(proxyToken());
     return "";
   }
   function relayProviderUrl(pk) {
@@ -66263,7 +66402,9 @@ window.VOCAB = {
          原因：标准 OpenAI 兼容端点（智谱/硅基流动/DeepSeek/百炼）只注册 POST，
          GET 会返回 404/405 —— 旧版用 GET 探活会把「明明配好了」误判成「不可用」，
          从而一直走离线兜底，用户以为 AI 没配好。POST + max_tokens:1 才是准确判定。 */
-      aiFetch(proxyUrl(), {
+      /* ★ v53.37：探活地址/Key 按当前服务商取真值（默认 Agnes → Agnes 地址 + 内置 Key），
+         不再打旧 ai_proxy 残留地址，杜绝「主通道明明可用却被探活误杀」 */
+      aiFetch(relayProviderUrl(aiProviderKey()) || proxyUrl(), {
         method: "POST",
         headers: authHeaders(),
         body: JSON.stringify({
@@ -66412,7 +66553,7 @@ window.VOCAB = {
       var gwAlive = await new Promise(function (res) { gwProbe(res); });
       if (!gwAlive) {
         if (_provs.length <= 1) throw gwUnreachableErr();
-        notice = "⚠️ 主通道不可达（" + (gwLastErr || "网络错误") + "），已自动改走备用通道（智谱内置 Key）";
+        notice = "⚠️ 主通道不可达（" + (gwLastErr || "网络错误") + "），已自动改走备用通道（Agnes/智谱内置 Key）";
         _provs = _provs.filter(function (p) { return p !== _curPk; });
         if (!_provs.length) throw gwUnreachableErr();
       }
@@ -66472,7 +66613,7 @@ window.VOCAB = {
       var gwAlive2 = await new Promise(function (res) { gwProbe(res); });
       if (!gwAlive2) {
         if (_provs2.length <= 1) throw gwUnreachableErr();
-        notice = "⚠️ 主通道不可达（" + (gwLastErr || "网络错误") + "），已自动改走备用通道（智谱内置 Key）";
+        notice = "⚠️ 主通道不可达（" + (gwLastErr || "网络错误") + "），已自动改走备用通道（Agnes/智谱内置 Key）";
         _provs2 = _provs2.filter(function (p) { return p !== _curPk2; });
         if (!_provs2.length) throw gwUnreachableErr();
       }
@@ -67147,9 +67288,9 @@ window.VOCAB = {
         '<div style="font-size:17px;font-weight:800;margin-bottom:4px;">⚙️ AI 配置</div>' +
         '<div style="font-size:12px;color:#64748b;line-height:1.6;margin-bottom:10px;">' +
         '选一家服务商 → 填 Key → 点「保存并测试」，看到 ✅ 就能用了。<b>所有预设全部是免费模型</b>，按「文本 / 视觉」两部分梯队接力。' +
-        '<br>🧠 <b>文本模型梯队（解题/对话/批改）</b>：AMD Qwen4-35B（快）→ AMD DeepSeek-V4（强）→ 魔搭 Qwen3.8-Flash-Next → 智谱 glm-4-flash；' +
+        '<br>🧠 <b>文本模型梯队（解题/对话/批改）</b>：Agnes Flash（内置 Key·极速）→ AMD Qwen4-35B（快）→ AMD DeepSeek-V4（强）→ 魔搭 Qwen3.8-Flash-Next → 智谱 glm-4-flash；' +
         '<br>📷 <b>视觉模型梯队（拍照识图）</b>：AMD DeepSeek-V4.1 → 魔搭 Intern-S2 → 智谱 glm-4v-flash。' +
-        '填过 Key 的厂家会自动加入接力；<b>智谱 Key 已内置、接口直连全网络可用，永远兜底</b>。</div>' +
+        '填过 Key 的厂家会自动加入接力；<b>Agnes 与智谱 Key 已内置、接口直连全网络可用，永远兜底</b>（Agnes 仅文本，拍照自动跳过）。</div>' +
         '<div style="font-size:12px;font-weight:700;color:#334155;margin-bottom:4px;">① 选服务商</div>' +
         '<select id="gwProvider" style="width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:13px;margin-bottom:6px;background:#fff;">' +
           provOpts +
@@ -67285,16 +67426,16 @@ window.VOCAB = {
           localStorage.removeItem("ai_provider"); localStorage.removeItem("ai_proxy");
           localStorage.removeItem("ai_token"); localStorage.removeItem("ai_model"); localStorage.removeItem("ai_model_vis"); localStorage.removeItem("gw_probe_v1");
           /* ★ v53.34：一并清空各厂家 Key 独立槽位 */
-          ["amd", "modelscope", "siliconflow", "dashscope", "zhipu", "custom"].forEach(function (pk) {
+          ["amd", "modelscope", "siliconflow", "dashscope", "zhipu", "agnes", "custom"].forEach(function (pk) {
             localStorage.removeItem("ai_token_" + pk);
           });
         } catch (e4) {}
-        if (provSel) provSel.value = "custom";
-        applyProvider("custom", false);
-        if (urlInp) urlInp.value = DEFAULT_PROXY;
+        if (provSel) provSel.value = "agnes";
+        applyProvider("agnes", false);
+        if (urlInp) urlInp.value = PROVIDERS.agnes.url;
         if (tokInp) tokInp.value = "";
         refreshGwLabel();
-        gwStatus("已清空配置（回到默认网关，AI 不可用——仅作占位）。", "#64748b");
+        gwStatus("已清空配置（回到内置免费 Agnes 极速主通道，Key 已内置、打开即用）。", "#64748b");
       };
 bClose.onclick = function () { m.remove(); };
       row.appendChild(bTest); row.appendChild(bDef); row.appendChild(bClose);
@@ -67822,7 +67963,11 @@ bClose.onclick = function () { m.remove(); };
     callKiloPlain: callKiloPlain,
     callKiloStream: callKiloStream,
     runStream: runStream,
-    /* ★ v51.9：导出配置与探活相关函数，便于诊断与自动化验证 */
+    /* ★ v51.9：导出配置与探活相关函数，便于诊断与自动化验证
+       ★ v53.37：补导出接力链相关（aiProviderKey/relayProviderChain/relayProviderKey） */
+    aiProviderKey: aiProviderKey,
+    relayProviderChain: relayProviderChain,
+    relayProviderKey: relayProviderKey,
     authHeaders: authHeaders,
     gwProbe: gwProbe,
     curTextModel: curTextModel,
