@@ -28,6 +28,13 @@
       · 回前台兜底：APK/手机浏览器切后台再回来（安卓 WebView 后台会暂停定时器）→ visibilitychange
         立即校准日期，保证隔夜挂着也不漏；
       · 零开销：未跨日时探测直接返回，不做任何读写。
+【v53.39 AI 调用准大于快（强模型优先）】（用户需求：推理与视觉都按最强模型组合搭配执行）
+   ① pickModel 全任务改走 strong（最强档）优先，快模型只作降级后备（原仅作文批改用 strong）；
+   ② 各家文本梯队强模型置首：AMD DeepSeek-V4-Flash → 魔搭 DeepSeek-V4.1-Flash-1214 →
+      硅基流动 Qwen2.5-7B-Instruct → 百炼 qwen-plus（新用户 100 万 token 免费额度内）；
+   ③ 接力链重排：填过 Key 的强模型厂家整体前移，Agnes 降为无 Key 时的极速兜底，智谱仍最后保险；
+   ④ relayModelChain 的 strong 兜底由尾插改前插；
+   ⑤ 实测：agnes-3.0-pro 内置 Key 返回 403（无权限）→ Agnes 家最强可用档仍为 agnes-3.0-flash。
 【v53.38 Agnes 与硅基流动新增免费视觉模型】（用户需求：Agnes AI、硅基流动都要加免费视觉模型）
    ① Agnes：实测 agnes-3.0-flash 支持图片输入（红图 → 答「红色」），视觉档上线，
       拍照识图不再整家跳过（推翻 v53.37「纯文本」旧结论）；
@@ -65827,24 +65834,27 @@ window.VOCAB = {
       vision: ["glm-4v-flash"]
     },
     amd: {
-      text: ["Qwen4-35B-A3B", "DeepSeek-V4-Flash"],
+      /* ★ v53.39 准大于快：强模型提前——DeepSeek-V4-Flash（强）置首，Qwen4-35B（快）作降级 */
+      text: ["DeepSeek-V4-Flash", "Qwen4-35B-A3B"],
       strong: "DeepSeek-V4-Flash",
       vision: ["DeepSeek-V4.1-Flash", "Qwen4-35B-A3B"]
     },
     modelscope: {
-      text: ["Qwen/Qwen3.8-Flash-Next", "Qwen/Qwen4-35B-A3B", "Qwen/Qwen3.8-27B", "deepseek-ai/DeepSeek-V4.1-Flash-1214"],
+      /* ★ v53.39 准大于快：DeepSeek-V4.1-Flash-1214（最强·实测可接图）置首 */
+      text: ["deepseek-ai/DeepSeek-V4.1-Flash-1214", "Qwen/Qwen3.8-Flash-Next", "Qwen/Qwen4-35B-A3B", "Qwen/Qwen3.8-27B"],
       strong: "deepseek-ai/DeepSeek-V4.1-Flash-1214",
       vision: ["Shanghai_AI_Laboratory/Intern-S2-Preview", "deepseek-ai/DeepSeek-V4.1-Flash-1214"]
     },
     siliconflow: {
-      text: ["Qwen/Qwen3-8B", "Qwen/Qwen2.5-7B-Instruct"],
+      text: ["Qwen/Qwen2.5-7B-Instruct", "Qwen/Qwen3-8B"],
       strong: "Qwen/Qwen2.5-7B-Instruct",
       /* ★ v53.38：免费视觉档上线（2026-12 价目页核验 0 元）：Qwen3.5-4B 通用识图；
          PaddleOCR-VL-1.5 专做图片转文字（OCR 场景补充） */
       vision: ["Qwen/Qwen3.5-4B", "PaddlePaddle/PaddleOCR-VL-1.5"]
     },
     dashscope: {
-      text: ["qwen-flash", "qwen-turbo"],
+      /* ★ v53.39 准大于快：qwen-plus（强档·新用户 100 万 token 免费额度内可用）置首 */
+      text: ["qwen-plus", "qwen-flash", "qwen-turbo"],
       strong: "qwen-plus",
       vision: ["qwen-vl-plus"]
     }
@@ -66010,8 +66020,8 @@ window.VOCAB = {
       try { saved = localStorage.getItem("ai_model"); } catch (e) {}
       if (C) {
         if (saved && C.text.indexOf(saved) >= 0) return saved;   // 尊重手选
-        if (task === "correct") return C.strong || C.text[0];    // 作文批改要质量
-        return C.text[0];                                        // 其余先走最快
+      /* ★ v53.39 准大于快：所有任务一律用最强档（strong）优先，快模型只作降级后备 */
+      return C.strong || C.text[0];
       }
       return curTextModel();
     }
@@ -66058,12 +66068,12 @@ window.VOCAB = {
     var cur = aiProviderKey();
     var out = [];
     if (cur && PROVIDERS[cur]) out.push(cur);
-    /* ★ v53.37：内置免费 Agnes 极速档永远在链上（当前家之后的第二位）——
-       主通道慢/限流/超时立刻接住，不再让用户干等 15 秒超时 */
-    if (cur !== "agnes") out.push("agnes");
+    /* ★ v53.39 准大于快：填过 Key 的强模型厂家整体前移（排在内置 Agnes 快档之前）——
+       有更强模型可用时优先求准；Agnes 降为「无 Key 可用时的极速兜底」，智谱仍是最后保险 */
     ["amd", "modelscope", "siliconflow", "dashscope"].forEach(function (pk) {
       if (pk !== cur && out.indexOf(pk) < 0 && PROVIDERS[pk] && providerSlotKey(pk)) out.push(pk);
     });
+    if (cur !== "agnes" && out.indexOf("agnes") < 0) out.push("agnes");
     if (out.indexOf("zhipu") < 0) out.push("zhipu");
     return out;
   }
@@ -66086,7 +66096,8 @@ window.VOCAB = {
     var base = isVis ? (C.vision || []).slice() : (C.text || []).slice();
     /* ★ v53.34：该家没有免费视觉模型（如硅基流动免费档只有文本）→ 整家跳过，直接换下一家 */
     if (isVis && !base.length) return [];
-    if (!isVis && C.strong && base.indexOf(C.strong) < 0) base.push(C.strong);
+    /* ★ v53.39 准大于快：strong 不在链内时改为前插（原尾插），强模型永远优先尝试 */
+    if (!isVis && C.strong && base.indexOf(C.strong) < 0) base = [C.strong].concat(base);
     if (primary) base = [primary].concat(base);
     var out = [];
     base.forEach(function (m) { if (m && out.indexOf(m) < 0) out.push(m); });
@@ -67303,8 +67314,8 @@ window.VOCAB = {
         '<div style="font-size:17px;font-weight:800;margin-bottom:4px;">⚙️ AI 配置</div>' +
         '<div style="font-size:12px;color:#64748b;line-height:1.6;margin-bottom:10px;">' +
         '选一家服务商 → 填 Key → 点「保存并测试」，看到 ✅ 就能用了。<b>所有预设全部是免费模型</b>，按「文本 / 视觉」两部分梯队接力。' +
-        '<br>🧠 <b>文本模型梯队（解题/对话/批改）</b>：Agnes Flash（内置 Key·极速）→ AMD Qwen4-35B（快）→ AMD DeepSeek-V4（强）→ 魔搭 Qwen3.8-Flash-Next → 智谱 glm-4-flash；' +
-        '<br>📷 <b>视觉模型梯队（拍照识图）</b>：AMD DeepSeek-V4.1 → 魔搭 Intern-S2 → Agnes 3.0-Flash（v53.38 实测多模态）→ 硅基流动 Qwen3.5-4B（免费）→ 智谱 glm-4v-flash。' +
+        '<br>🧠 <b>文本模型梯队（解题/对话/批改·准大于快·v53.39 起强模型优先）</b>：AMD DeepSeek-V4（强）→ 魔搭 DeepSeek-V4.1-Flash（最强·可接图）→ Agnes 3.0-Flash（内置极速）→ 智谱 glm-4-flash；' +
+        '<br>📷 <b>视觉模型梯队（拍照识图·准大于快）</b>：AMD DeepSeek-V4.1 → 魔搭 Intern-S2（实测识图最准）→ Agnes 3.0-Flash（v53.38 实测多模态）→ 硅基流动 Qwen3.5-4B（免费）→ 智谱 glm-4v-flash。' +
         '填过 Key 的厂家会自动加入接力；<b>Agnes 与智谱 Key 已内置、接口直连全网络可用，永远兜底</b>（Agnes 文本/识图同为 agnes-3.0-flash）。</div>' +
         '<div style="font-size:12px;font-weight:700;color:#334155;margin-bottom:4px;">① 选服务商</div>' +
         '<select id="gwProvider" style="width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:13px;margin-bottom:6px;background:#fff;">' +
