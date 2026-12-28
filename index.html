@@ -28,6 +28,13 @@
       · 回前台兜底：APK/手机浏览器切后台再回来（安卓 WebView 后台会暂停定时器）→ visibilitychange
         立即校准日期，保证隔夜挂着也不漏；
       · 零开销：未跨日时探测直接返回，不做任何读写。
+【v53.38 Agnes 与硅基流动新增免费视觉模型】（用户需求：Agnes AI、硅基流动都要加免费视觉模型）
+   ① Agnes：实测 agnes-3.0-flash 支持图片输入（红图 → 答「红色」），视觉档上线，
+      拍照识图不再整家跳过（推翻 v53.37「纯文本」旧结论）；
+   ② 硅基流动：免费视觉档上线（2026-12 官方价目页核验 0 元）——
+      Qwen/Qwen3.5-4B（通用视觉问答·262K 上下文）→ PaddlePaddle/PaddleOCR-VL-1.5（图片转文字）；
+      注：2026-12-09 前在官网创建的旧 Key 2027-01-01 起停用，需重建；
+   ③ 视觉接力链更新：AMD → 魔搭 → Agnes（内置 Key）→ 硅基流动（免费 VL）→ 智谱 glm-4v-flash。
 【v53.36 魔搭视觉链彻底移除 Intern-S1】（用户明确指令：Intern-S1 从梯队里彻底消失，错题本 10.336 同步）——
    视觉降级链改为 Intern-S2-Preview → DeepSeek-V4.1-Flash-1214 两档；Intern-S1 系模型与其显示标签全部移除，401 兜底交由 AMD/智谱两家。
 【v53.35 魔搭识图换 Intern-S2-Preview + 实测校正全模型】（实测发现：魔搭 Intern-S1/InternVL3.5-241B 对部分账号返回
@@ -65732,7 +65739,7 @@ window.VOCAB = {
      *     · 智谱 glm-4-flash / glm-4v-flash：永久免费、无 token 上限（需实名认证）
      *     · AMD Token Factory：免费调 DeepSeek/Qwen 系，额度每天 0 点重置
      *     · 魔搭 ModelScope：免费额度每天 2000 次、单模型 500 次，每日刷新
-     *     · 硅基流动：免费档仅文本模型（Qwen3-8B 等），识图请用 AMD / 魔搭 / 智谱
+     *     · 硅基流动：免费档文本（Qwen3-8B 等）+ 视觉（Qwen3.5-4B / PaddleOCR-VL-1.5，v53.38 起 0 元）
      *     · 阿里百炼：新用户每模型 100 万 token 免费额度（90 天有效）
      *   （DeepSeek 官方接口需充值，v53.34 起整家移除）
      * ============================================================ */
@@ -65741,12 +65748,13 @@ window.VOCAB = {
       name: "Agnes AI（内置免费·极速·打开即用·推荐首选）",
       /* ★ v53.37：错题本 10.310 同款内置免费主通道。apihub.agnes-ai.cn CORS 全开、
          浏览器/APK 均可直连，Key 已内置（用户在槽位自填 Key 时优先生效）。
-         纯文本模型：解题/对话/批改/造句用；无视觉档，拍照识图整家自动跳过走 AMD/魔搭/智谱。 */
+      /* ★ v53.38：实测 agnes-3.0-flash 支持图片输入（多模态）→ 视觉档直接用本模型，
+         拍照识图不再整家跳过；纯文本的旧结论作废。 */
       url: "https://apihub.agnes-ai.cn/v1/chat/completions",
       text: "agnes-3.0-flash",
-      vision: "",
+      vision: "agnes-3.0-flash",
       keyUrl: "https://platform.agnes-ai.com",
-      tip: "Key 已内置，什么都不用填，选本厂保存即可用（免费极速通道）。想换成自己的 Key：platform.agnes-ai.com → Settings → API Keys 新建后粘贴。本厂仅文本模型，拍照识图会自动跳过本家、改走 AMD / 魔搭 / 智谱。"
+      tip: "Key 已内置，什么都不用填，选本厂保存即可用（免费极速通道）。想换成自己的 Key：platform.agnes-ai.com → Settings → API Keys 新建后粘贴。文本与拍照识图同为 agnes-3.0-flash（v53.38 实测支持图片输入）。"
     },
     "zhipu": {
       name: "智谱 GLM（glm-4-flash 永久免费·Key 已内置）",
@@ -65776,12 +65784,14 @@ window.VOCAB = {
       tip: "modelscope.cn 登录 → 右上头像 → 账号设置 → 访问令牌 → 新建（ms- 开头）。免费额度每天 2000 次、单模型 500 次，每日刷新。文本 Qwen3.8-Flash-Next（与百炼同源）/ Qwen4-35B-A3B（快答）；视觉 Intern-S2-Preview（上海AI实验室·原生视觉·实测识图最准）→ DeepSeek-V4.1-Flash-1214。错题本同款主力免费厂家。"
     },
     "siliconflow": {
-      name: "硅基流动（免费档·仅文本模型）",
+      name: "硅基流动（免费档·文本+视觉）",
       url: "https://api.siliconflow.cn/v1/chat/completions",
       text: "Qwen/Qwen3-8B",
-      vision: "",
+      /* ★ v53.38：免费视觉档上线——Qwen3.5-4B（通用视觉问答，中国站 0 元，
+         2026-12 官方价目页核验）+ PaddleOCR-VL-1.5（图片转文字/版面识别，0 元） */
+      vision: "Qwen/Qwen3.5-4B",
       keyUrl: "https://cloud.siliconflow.cn",
-      tip: "手机号注册 →「API 密钥」创建。Qwen3-8B、Qwen2.5-7B-Instruct 等一批文本模型永久免费（0 元）。⚠️ 免费档没有视觉模型，拍照识图会自动跳过本家、改走 AMD / 魔搭 / 智谱。"
+      tip: "手机号注册 →「API 密钥」创建（需实名认证后才能调免费模型）。Qwen3-8B、Qwen2.5-7B-Instruct 等文本模型永久免费；视觉 Qwen3.5-4B（通用识图）与 PaddleOCR-VL-1.5（图片转文字）也免费（0 元）。⚠️ 2026-12-09 前在官网创建的旧 Key 2027-01-01 起停用，需重建。"
     },
     "dashscope": {
       name: "阿里百炼（新用户免费额度）",
@@ -65801,12 +65811,15 @@ window.VOCAB = {
   /* ★ v53.34：各服务商的「纯免费」模型梯队（文本 / 视觉两部分，失败/限流自动降级）。
      收费模型一律不进梯队（智谱 glm-4-plus/4.5/4v-plus、硅基流动 72B/VL-32B、
      百炼 qwen-max、DeepSeek 官方付费接口 v53.34 起全部移除）。
-     —— 未开通的会 404 并被自动跳过 */
+     —— 未开通的会 404 并被自动跳过
+     ★ v53.38：Agnes（agnes-3.0-flash 实测多模态）与硅基流动
+     （Qwen3.5-4B / PaddleOCR-VL-1.5 均 0 元）新增免费视觉档 */
   var PROVIDER_CHAINS = {
     agnes: {
       text: ["agnes-3.0-flash"],
       strong: "agnes-3.0-flash",
-      vision: []                                  /* 纯文本厂家：拍照任务整家跳过（v53.34 规则） */
+      /* ★ v53.38：实测 agnes-3.0-flash 支持图片输入 → 视觉档上线（此前整家跳过） */
+      vision: ["agnes-3.0-flash"]
     },
     zhipu: {
       text: ["glm-4-flash"],
@@ -65826,7 +65839,9 @@ window.VOCAB = {
     siliconflow: {
       text: ["Qwen/Qwen3-8B", "Qwen/Qwen2.5-7B-Instruct"],
       strong: "Qwen/Qwen2.5-7B-Instruct",
-      vision: []
+      /* ★ v53.38：免费视觉档上线（2026-12 价目页核验 0 元）：Qwen3.5-4B 通用识图；
+         PaddleOCR-VL-1.5 专做图片转文字（OCR 场景补充） */
+      vision: ["Qwen/Qwen3.5-4B", "PaddlePaddle/PaddleOCR-VL-1.5"]
     },
     dashscope: {
       text: ["qwen-flash", "qwen-turbo"],
@@ -67289,8 +67304,8 @@ window.VOCAB = {
         '<div style="font-size:12px;color:#64748b;line-height:1.6;margin-bottom:10px;">' +
         '选一家服务商 → 填 Key → 点「保存并测试」，看到 ✅ 就能用了。<b>所有预设全部是免费模型</b>，按「文本 / 视觉」两部分梯队接力。' +
         '<br>🧠 <b>文本模型梯队（解题/对话/批改）</b>：Agnes Flash（内置 Key·极速）→ AMD Qwen4-35B（快）→ AMD DeepSeek-V4（强）→ 魔搭 Qwen3.8-Flash-Next → 智谱 glm-4-flash；' +
-        '<br>📷 <b>视觉模型梯队（拍照识图）</b>：AMD DeepSeek-V4.1 → 魔搭 Intern-S2 → 智谱 glm-4v-flash。' +
-        '填过 Key 的厂家会自动加入接力；<b>Agnes 与智谱 Key 已内置、接口直连全网络可用，永远兜底</b>（Agnes 仅文本，拍照自动跳过）。</div>' +
+        '<br>📷 <b>视觉模型梯队（拍照识图）</b>：AMD DeepSeek-V4.1 → 魔搭 Intern-S2 → Agnes 3.0-Flash（v53.38 实测多模态）→ 硅基流动 Qwen3.5-4B（免费）→ 智谱 glm-4v-flash。' +
+        '填过 Key 的厂家会自动加入接力；<b>Agnes 与智谱 Key 已内置、接口直连全网络可用，永远兜底</b>（Agnes 文本/识图同为 agnes-3.0-flash）。</div>' +
         '<div style="font-size:12px;font-weight:700;color:#334155;margin-bottom:4px;">① 选服务商</div>' +
         '<select id="gwProvider" style="width:100%;box-sizing:border-box;padding:9px 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:13px;margin-bottom:6px;background:#fff;">' +
           provOpts +
@@ -67975,6 +67990,9 @@ bClose.onclick = function () { m.remove(); };
     pickModel: pickModel,
     proxyUrl: proxyUrl,
     PROVIDERS: PROVIDERS,
+    /* ★ v53.38：补导出 PROVIDER_CHAINS 与 relayModelChain，便于诊断与自动化验证 */
+    PROVIDER_CHAINS: PROVIDER_CHAINS,
+    relayModelChain: relayModelChain,
     showGatewayPanel: showGatewayPanel,
     playEn: playEn,
     ttsBtn: ttsBtn,
