@@ -28,6 +28,11 @@
       · 回前台兜底：APK/手机浏览器切后台再回来（安卓 WebView 后台会暂停定时器）→ visibilitychange
         立即校准日期，保证隔夜挂着也不漏；
       · 零开销：未跨日时探测直接返回，不做任何读写。
+【v53.40 设置菜单底部实时版本号（应用内版本统一单点供给）】（用户需求：在设置菜单最底部看到准确版本）
+   ① 设置菜单最底部新增版本行 settingsVerFoot，展开 ⚙️ 设置即可看到；
+   ② APP_VERSION 升为 v53.40 并作为唯一版本源：settingsVerFoot 与 GitHub 同步卡顶（ghCardVer）
+      均由 JS 从 APP_VERSION 写入，替代此前过期硬编码（设置卡曾是 v53.28、打印清单曾是 v53.35）；
+   ③ 以后发版只改 APP_VERSION 一处，应用内显示永不再过期。
 【v53.39 AI 调用准大于快（强模型优先）】（用户需求：推理与视觉都按最强模型组合搭配执行）
    ① pickModel 全任务改走 strong（最强档）优先，快模型只作降级后备（原仅作文批改用 strong）；
    ② 各家文本梯队强模型置首：AMD DeepSeek-V4-Flash → 魔搭 DeepSeek-V4.1-Flash-1214 →
@@ -2070,6 +2075,8 @@ body{padding-bottom:env(safe-area-inset-bottom,0px)}
     <div class="settings-menu-item" data-sub="debug"><span class="sm-left"><span class="sm-icon">🔍</span><span>账本自检</span></span><span class="sm-arrow">›</span></div>
     <div class="settings-menu-item" data-sub="todayfix"><span class="sm-left"><span class="sm-icon">🩺</span><span>今日改正诊断</span></span><span class="sm-arrow">›</span></div>
     <div class="settings-menu-item" data-sub="dailysum"><span class="sm-left"><span class="sm-icon">📅</span><span>当日总结</span></span><span class="sm-arrow">›</span></div>
+    <!-- ★ v53.40：设置菜单最底部的实时版本号（由 JS 从 APP_VERSION 写入，保证与 APK versionName 一致） -->
+    <div id="settingsVerFoot" style="text-align:center;font-size:11px;color:#94a3b8;padding:10px 2px 4px;border-top:1px dashed #e2e8f0;margin-top:8px;">当前版本 …</div>
   </div>
 
   <!-- 子页：今日改正诊断（v20.8 · A方案，按需调取，默认隐藏） -->
@@ -2145,7 +2152,7 @@ body{padding-bottom:env(safe-area-inset-bottom,0px)}
     <!-- GitHub 一键同步（提交数据 → 触发 Actions 自动构建部署） -->
     <div class="gh-card">
       <h3>☁️ GitHub 同步 · 免费归档后端</h3>
-      <div style="font-size:11px;color:#64748b;margin:-4px 0 8px;">当前版本 <b>v53.28</b> · 统计口径 v53.24 定稿 + v53.28 学习统计同源/全量状态同步 · 如果统计数字仍与预期不符，请先确认手机已安装本版本（旧版本两卡不同源、同步字段不全）</div>
+      <div style="font-size:11px;color:#64748b;margin:-4px 0 8px;">当前版本 <b id="ghCardVer">…</b> · 如果统计数字仍与预期不符，请先确认手机已安装本版本（旧版本两卡不同源、同步字段不全）</div>
       <div class="gh-desc">
         数据以单文件 <code>data/vocab.json</code> 存到你的仓库，<b>零成本、无需额外服务</b>，可与 Supabase 并存。<br>
         <b>模式说明：</b>选「GitHub」= 纯归档（每 1 分钟自动上传）；选「双写并存」= Supabase 实时双向 + GitHub 归档备份。<br>
@@ -15283,7 +15290,19 @@ function openConsFullscreen(){ var el = document.getElementById("consFsOverlay")
 function closeConsFullscreen(){ var el = document.getElementById("consFsOverlay"); if(el){ el.classList.remove("open"); document.body.style.overflow=""; } }
 // ★ v53.26：错词巩固「打印清单」——把永久错词账本全部错词按册/单元分组排成 A4 打印页；
 //   支持 window.print()（浏览器/部分 WebView 可直接打印或存 PDF）与「复制全部」纯文本兜底。
-var APP_VERSION = "v53.35";
+var APP_VERSION = "v53.40";
+/* ★ v53.40：应用内版本号统一由 APP_VERSION 单点供给——
+   设置菜单最底部（settingsVerFoot）与 GitHub 同步卡顶（ghCardVer）都从这里写入，
+   以后发版只改这一处，界面显示永不再过期。 */
+(function(){
+  try {
+    var t = "当前版本 " + APP_VERSION;
+    var a = document.getElementById("settingsVerFoot");
+    if (a) a.textContent = t;
+    var b = document.getElementById("ghCardVer");
+    if (b) b.textContent = APP_VERSION;
+  } catch(e){}
+})();
 function buildConsPrintData(){
   var st = consCalc(), N = st.N;
   var rows = st.list.slice();
